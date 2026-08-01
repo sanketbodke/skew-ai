@@ -24,6 +24,9 @@
   --color-muted-foreground: #6b7280;
   --color-surface: #f6f6f6;
   --color-surface-strong: #f0f0f0;
+  /* Dark band behind the site footer. The reference draws it lighter than the
+     near-black utility bar, which uses --color-foreground. */
+  --color-surface-dark: #1f1f22;
   --color-border: #e5e7eb;
   --color-divider: #e5e7eb;
   --color-accent: #1d4ed8;
@@ -79,6 +82,15 @@
   max-width: 1280px;
   margin-inline: auto;
   padding-inline: 24px;
+}
+
+/* The topic rail scrolls horizontally; the reference shows no scrollbar track. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @layer base {

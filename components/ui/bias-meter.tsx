@@ -11,6 +11,12 @@ export interface BiasMeterProps extends BiasBreakdown {
   /** Render the 0% / 50% / 100% axis beneath the bar. */
   showScale?: boolean;
   size?: "sm" | "md";
+  /**
+   * Card presentation from the home-page reference: shorter bar, abbreviated
+   * left label, and a white center segment outlined so the bar reads against a
+   * white card. `size` is ignored when set.
+   */
+  compact?: boolean;
   className?: string;
 }
 
@@ -19,9 +25,16 @@ const SIZE_CLASSES = {
   md: { bar: "h-7", label: "text-body-sm" },
 } as const;
 
+const COMPACT_CLASSES = {
+  bar: "h-5 border border-border",
+  label: "text-caption font-semibold",
+};
+
 // Below this width a label is clipped rather than readable, so it is dropped
-// and the segment relies on the aria-label for meaning.
+// and the segment relies on the aria-label for meaning. The compact left label
+// ("L 20%") is far narrower than the full one, so it survives smaller shares.
 const MIN_LABEL_PERCENT = 12;
+const MIN_COMPACT_LABEL_PERCENT = 9;
 
 export function BiasMeter({
   left,
@@ -29,6 +42,7 @@ export function BiasMeter({
   right,
   showScale = false,
   size = "md",
+  compact = false,
   className,
 }: BiasMeterProps) {
   const total = left + center + right;
@@ -40,17 +54,27 @@ export function BiasMeter({
   }
 
   const segments = [
-    { key: "left", label: "Left", value: left, className: "bg-bias-left text-white" },
+    {
+      key: "left",
+      label: compact ? "L" : "Left",
+      value: left,
+      className: "bg-bias-left text-white",
+    },
     {
       key: "center",
       label: "Center",
       value: center,
-      className: "bg-bias-center text-foreground",
+      className: compact
+        ? "bg-background text-foreground"
+        : "bg-bias-center text-foreground",
     },
     { key: "right", label: "Right", value: right, className: "bg-bias-right text-white" },
   ];
 
-  const sizes = SIZE_CLASSES[size];
+  const sizes = compact ? COMPACT_CLASSES : SIZE_CLASSES[size];
+  const minLabelPercent = compact
+    ? MIN_COMPACT_LABEL_PERCENT
+    : MIN_LABEL_PERCENT;
 
   return (
     <div className={cn("w-full", className)}>
@@ -64,12 +88,14 @@ export function BiasMeter({
             key={segment.key}
             style={{ width: `${total > 0 ? (segment.value / total) * 100 : 0}%` }}
             className={cn(
-              "flex items-center justify-center overflow-hidden whitespace-nowrap px-1 font-medium",
+              // `min-w-0` stops the label's intrinsic width from widening the
+              // segment past its share — narrow segments clip instead.
+              "flex min-w-0 items-center justify-center overflow-hidden whitespace-nowrap px-1 font-medium",
               sizes.label,
               segment.className,
             )}
           >
-            {segment.value >= MIN_LABEL_PERCENT
+            {segment.value >= minLabelPercent
               ? `${segment.label} ${segment.value}%`
               : null}
           </div>

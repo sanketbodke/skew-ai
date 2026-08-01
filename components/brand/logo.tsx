@@ -5,22 +5,42 @@ export interface LogoProps {
   withTagline?: boolean;
   /** Inverts the mark for use on the dark footer. */
   inverted?: boolean;
+  /** `lg` is the brand-sheet lockup; `sm` fits the header and footer bands. */
+  size?: "sm" | "lg";
+  /** `start` left-aligns the lockup and tagline for inline use. */
+  align?: "start" | "center";
   className?: string;
 }
+
+const SIZE_CLASSES = {
+  sm: { word: "text-h2", sub: "text-body-sm", subOffset: "-mt-0.5" },
+  lg: { word: "text-h1", sub: "text-h4", subOffset: "-mt-1" },
+} as const;
 
 export function Logo({
   withTagline = false,
   inverted = false,
+  size = "lg",
+  align = "center",
   className,
 }: LogoProps) {
+  const sizes = SIZE_CLASSES[size];
+
   return (
-    <div className={cn("flex flex-col items-center gap-2", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-2",
+        align === "center" ? "items-center" : "items-start",
+        className,
+      )}
+    >
       {/* Heavy lowercase wordmark with "News" tucked under its right edge,
           matching the reference lockup. */}
       <div className="flex flex-col items-end leading-none">
         <span
           className={cn(
-            "text-h1 font-bold tracking-tight lowercase",
+            "font-bold tracking-tight lowercase",
+            sizes.word,
             inverted ? "text-background" : "text-foreground",
           )}
         >
@@ -28,7 +48,8 @@ export function Logo({
         </span>
         <span
           className={cn(
-            "text-h4 -mt-1",
+            sizes.sub,
+            sizes.subOffset,
             inverted ? "text-background" : "text-foreground",
           )}
         >
@@ -38,7 +59,8 @@ export function Logo({
       {withTagline ? (
         <p
           className={cn(
-            "max-w-[16rem] text-center text-body-md",
+            "max-w-[16rem] text-body-md",
+            align === "center" ? "text-center" : "text-left",
             inverted ? "text-background/70" : "text-muted-foreground",
           )}
         >
