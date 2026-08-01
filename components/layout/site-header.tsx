@@ -3,7 +3,6 @@ import { Menu } from "lucide-react";
 
 import { HeaderAuth } from "@/components/layout/header-auth";
 import { Logo } from "@/components/brand/logo";
-import { Button } from "@/components/ui/button";
 
 /**
  * Only Home is a route today. The rest are reference-comp surfaces outside the
@@ -52,8 +51,8 @@ export function SiteHeader() {
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-3">
-          <Button className="hidden sm:inline-flex">Subscribe</Button>
+        {/* Subscribe lives in the footer — the header keeps the auth control only. */}
+        <div className="ml-auto flex items-center">
           <HeaderAuth />
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { Logo } from "@/components/brand/logo";
+import { Button } from "@/components/ui/button";
 import {
   InstagramIcon,
   LinkedInIcon,
@@ -31,6 +32,11 @@ export function SiteFooter() {
           <p className="mt-4 max-w-[14rem] text-body-sm text-background/70">
             Balanced news coverage powered by AI.
           </p>
+          {/* `primary` is near-black on near-black here, so the fill is inverted
+              for the dark band. Still inert — subscriptions are out of scope. */}
+          <Button className="mt-5 bg-background text-foreground hover:bg-background/90">
+            Subscribe
+          </Button>
         </div>
 
         {LINK_COLUMNS.map((column) => (
