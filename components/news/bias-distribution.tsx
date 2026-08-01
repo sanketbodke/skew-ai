@@ -16,7 +16,7 @@ export function BiasDistribution({ analysis }: BiasDistributionProps) {
   return (
     <section
       aria-labelledby="bias-distribution-heading"
-      className="rounded-lg border border-border bg-background p-4"
+      className="rounded-lg border border-border bg-background p-5"
     >
       <div className="flex items-center gap-1.5">
         <h2
@@ -36,7 +36,7 @@ export function BiasDistribution({ analysis }: BiasDistributionProps) {
         center={analysis.centerPercentage}
         right={analysis.rightPercentage}
         outlined
-        className="mt-3"
+        className="mt-4"
       />
 
       <p className="mt-3 text-caption text-muted-foreground">

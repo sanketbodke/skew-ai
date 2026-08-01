@@ -26,21 +26,52 @@ export interface BiasMeterProps extends BiasBreakdown {
   className?: string;
 }
 
+// Padding scales with the bar: the taller the bar, the more room a label needs
+// on either side before it reads as sitting *in* its segment rather than
+// against the boundary.
 const SIZE_CLASSES = {
-  sm: { bar: "h-6", label: "text-caption" },
-  md: { bar: "h-7", label: "text-body-sm" },
+  sm: { bar: "h-7", label: "text-caption", pad: "px-2" },
+  md: { bar: "h-8", label: "text-body-sm", pad: "px-2.5" },
 } as const;
 
 const COMPACT_CLASSES = {
-  bar: "h-5",
+  bar: "h-6",
   label: "text-caption font-semibold",
+  pad: "px-2",
 };
 
-// Below this width a label is clipped rather than readable, so it is dropped
-// and the segment relies on the aria-label for meaning. The compact left label
-// ("L 20%") is far narrower than the full one, so it survives smaller shares.
-const MIN_LABEL_PERCENT = 12;
-const MIN_COMPACT_LABEL_PERCENT = 9;
+// A label only reads as sitting *inside* its segment if the segment is wide
+// enough for the text plus the padding above. Below that it overflows and clips
+// flush against both edges, which looks like a bug rather than a tight fit — so
+// the label steps down instead:
+//
+//   wide enough        -> "Right 15%"
+//   too narrow for that -> "15%"
+//   too narrow for that -> nothing, and the segment relies on its colour and
+//                          the bar's aria-label for meaning.
+//
+// Compact bars sit on ~350px cards, so their full labels need a larger *share*
+// of the bar than the roomier detail-page one does, despite being shorter.
+const MIN_LABEL_PERCENT = 14;
+const MIN_COMPACT_LABEL_PERCENT = 18;
+const MIN_PERCENT_ONLY_PERCENT = 8;
+
+/** Widest label that fits this segment, or null when even the percentage won't. */
+function segmentLabel(
+  label: string,
+  value: number,
+  minLabelPercent: number,
+): string | null {
+  if (value >= minLabelPercent) {
+    return `${label} ${value}%`;
+  }
+
+  if (value >= MIN_PERCENT_ONLY_PERCENT) {
+    return `${value}%`;
+  }
+
+  return null;
+}
 
 export function BiasMeter({
   left,
@@ -76,7 +107,14 @@ export function BiasMeter({
         ? "bg-background text-foreground"
         : "bg-bias-center text-foreground",
     },
-    { key: "right", label: "Right", value: right, className: "bg-bias-right text-white" },
+    {
+      key: "right",
+      // Abbreviated on cards for the same reason as "L": the right segment is
+      // usually the narrowest, and "Right 15%" does not fit one.
+      label: compact ? "R" : "Right",
+      value: right,
+      className: "bg-bias-right text-white",
+    },
   ];
 
   const sizes = compact ? COMPACT_CLASSES : SIZE_CLASSES[size];
@@ -88,7 +126,7 @@ export function BiasMeter({
     <div className={cn("w-full", className)}>
       <div
         className={cn(
-          "flex w-full overflow-hidden rounded-sm",
+          "flex w-full overflow-hidden rounded-md",
           sizes.bar,
           isOutlined ? "border border-border" : null,
         )}
@@ -102,14 +140,13 @@ export function BiasMeter({
             className={cn(
               // `min-w-0` stops the label's intrinsic width from widening the
               // segment past its share — narrow segments clip instead.
-              "flex min-w-0 items-center justify-center overflow-hidden whitespace-nowrap px-1 font-medium",
+              "flex min-w-0 items-center justify-center overflow-hidden whitespace-nowrap font-medium",
+              sizes.pad,
               sizes.label,
               segment.className,
             )}
           >
-            {segment.value >= minLabelPercent
-              ? `${segment.label} ${segment.value}%`
-              : null}
+            {segmentLabel(segment.label, segment.value, minLabelPercent)}
           </div>
         ))}
       </div>
