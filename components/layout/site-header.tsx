@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Menu } from "lucide-react";
 
+import { HeaderAuth } from "@/components/layout/header-auth";
 import { Logo } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 
@@ -53,7 +54,7 @@ export function SiteHeader() {
 
         <div className="ml-auto flex items-center gap-3">
           <Button className="hidden sm:inline-flex">Subscribe</Button>
-          <Button variant="secondary">Login</Button>
+          <HeaderAuth />
         </div>
       </div>
     </header>

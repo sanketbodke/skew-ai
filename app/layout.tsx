@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import { Poppins } from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
+
+import { clerkAppearance } from "@/lib/clerk-appearance";
 import "./globals.css";
 
 // Poppins is not a variable font on Google Fonts, so the weights used by the
@@ -23,7 +26,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${poppins.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col">{children}</body>
+      {/* ClerkProvider must sit inside <body>, not wrap <html>. It renders a
+          context provider only, so the sticky-footer column is unaffected. */}
+      <body className="min-h-full flex flex-col">
+        <ClerkProvider appearance={clerkAppearance}>{children}</ClerkProvider>
+      </body>
     </html>
   );
 }

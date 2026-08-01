@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { auth } from "@clerk/nextjs/server";
 
 import { AiSummaryCard } from "@/components/analysis/ai-summary-card";
 import { BiasAnalysisCard } from "@/components/analysis/bias-analysis-card";
@@ -37,6 +38,15 @@ export async function generateMetadata({
 
 const NewsDetailsPage = async ({ params }: NewsDetailsPageProps) => {
   const { id } = await params;
+
+  // The gate runs before the article lookup so signed-out visitors cannot probe
+  // which ids exist via the notFound() response.
+  const { isAuthenticated, redirectToSignIn } = await auth();
+
+  if (!isAuthenticated) {
+    return redirectToSignIn({ returnBackUrl: `/news/${id}` });
+  }
+
   const article = await getArticleById(id);
 
   if (!article) {
