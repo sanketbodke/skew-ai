@@ -1,26 +1,90 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * SKEW design tokens — transcribed from the design-system reference sheet.
+ * Reference label       Token                       Value
+ * TEXT PRIMARY       -> --color-foreground          #0D0D0F
+ * TEXT SECONDARY     -> --color-muted-foreground    #6B7280
+ * SURFACE            -> --color-surface             #F6F6F6
+ * BG PRIMARY         -> --color-background          #FFFFFF
+ * BG SECONDARY       -> --color-surface-strong      #F0F0F0
+ * BORDER / DIVIDER   -> --color-border/--color-divider  #E5E7EB
+ * LEFT BIAS          -> --color-bias-left           #B42318
+ * CENTER             -> --color-bias-center         #E5E7EB
+ * RIGHT BIAS         -> --color-bias-right          #1D4ED8
+ * (text button hover)-> --color-accent              #1D4ED8
+ *
+ * Names follow the shadcn/ui convention (background / foreground /
+ * muted-foreground / border) so shadcn components added later inherit the
+ * brand without remapping. Light theme only — see prompts/design-system.md.
+ */
+@theme {
+  --color-background: #ffffff;
+  --color-foreground: #0d0d0f;
+  --color-muted-foreground: #6b7280;
+  --color-surface: #f6f6f6;
+  --color-surface-strong: #f0f0f0;
+  --color-border: #e5e7eb;
+  --color-divider: #e5e7eb;
+  --color-accent: #1d4ed8;
+
+  --color-bias-left: #b42318;
+  --color-bias-center: #e5e7eb;
+  --color-bias-right: #1d4ed8;
+
+  /* Type scale. Headings carry their weight so `text-h1` alone is complete;
+     body steps are all Regular (400) and inherit it, leaving `font-*` free
+     to compose at call sites (e.g. buttons). */
+  --text-h1: 32px;
+  --text-h1--line-height: 1.2;
+  --text-h1--font-weight: 700;
+  --text-h2: 24px;
+  --text-h2--line-height: 1.3;
+  --text-h2--font-weight: 600;
+  --text-h3: 20px;
+  --text-h3--line-height: 1.3;
+  --text-h3--font-weight: 600;
+  --text-h4: 16px;
+  --text-h4--line-height: 1.4;
+  --text-h4--font-weight: 500;
+  --text-body-lg: 16px;
+  --text-body-lg--line-height: 1.6;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 1.6;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 1.6;
+  --text-caption: 11px;
+  --text-caption--line-height: 1.4;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 12px 24px rgba(0, 0, 0, 0.12);
 }
 
+/* `inline` so the utility resolves --font-poppins at the use site, where
+   next/font has set it on <html>. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* GRID SYSTEM: 1280px container, 24px page margin. The 12-column/24px-gutter
+   part of the spec is a layout convention for pages, not a token. */
+@utility container-page {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
   }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
 }
