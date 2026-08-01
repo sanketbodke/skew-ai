@@ -21,20 +21,17 @@ export function ArticleHeader({ article }: ArticleHeaderProps) {
       <h1 className="mt-3 text-h2 text-balance sm:text-h1">{article.title}</h1>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm">
-          <span className="font-medium">By {article.source.name}</span>
+        {/* One muted colour across the whole byline; only the dividers differ. */}
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-muted-foreground">
+          <span>By {article.source.name}</span>
           <span className="text-divider" aria-hidden>
             |
           </span>
-          <span className="text-muted-foreground">
-            {formatPublishedDate(article.publishedAt)}
-          </span>
+          <span>{formatPublishedDate(article.publishedAt)}</span>
           <span className="text-divider" aria-hidden>
             |
           </span>
-          <span className="text-muted-foreground">
-            {formatReadTime(article.rawText)}
-          </span>
+          <span>{formatReadTime(article.rawText)}</span>
         </p>
 
         <div className="flex items-center gap-4 text-body-sm text-muted-foreground">

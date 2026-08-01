@@ -1,9 +1,14 @@
 import { TopicRail } from "@/components/layout/topic-rail";
 import { NewsCard } from "@/components/news/news-card";
-import { getHomeArticles } from "@/lib/news/get-home-articles";
+import { getHomeArticles } from "@/lib/supabase/queries/articles";
 
 // Cards above the fold in the widest layout; their images skip lazy loading.
 const PRIORITY_CARDS = 3;
+
+// The feed changes whenever the pipeline runs, and nothing else on this page is
+// dynamic, so without this Next would be free to prerender it at build time and
+// serve an empty grid forever.
+export const dynamic = "force-dynamic";
 
 const Home = async () => {
   const articles = await getHomeArticles();
