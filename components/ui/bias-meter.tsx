@@ -14,9 +14,15 @@ export interface BiasMeterProps extends BiasBreakdown {
   /**
    * Card presentation from the home-page reference: shorter bar, abbreviated
    * left label, and a white center segment outlined so the bar reads against a
-   * white card. `size` is ignored when set.
+   * white card. `size` is ignored when set, and `outlined` is implied.
    */
   compact?: boolean;
+  /**
+   * Bordered bar with a white center segment, for panels drawn on a white
+   * surface. Unlike `compact` it keeps the full "Left 20%" labels and the
+   * `size` bar height — the Bias Distribution panel on the details page.
+   */
+  outlined?: boolean;
   className?: string;
 }
 
@@ -26,7 +32,7 @@ const SIZE_CLASSES = {
 } as const;
 
 const COMPACT_CLASSES = {
-  bar: "h-5 border border-border",
+  bar: "h-5",
   label: "text-caption font-semibold",
 };
 
@@ -43,9 +49,11 @@ export function BiasMeter({
   showScale = false,
   size = "md",
   compact = false,
+  outlined = false,
   className,
 }: BiasMeterProps) {
   const total = left + center + right;
+  const isOutlined = outlined || compact;
 
   if (process.env.NODE_ENV !== "production" && Math.abs(total - 100) > 0.5) {
     console.warn(
@@ -64,7 +72,7 @@ export function BiasMeter({
       key: "center",
       label: "Center",
       value: center,
-      className: compact
+      className: isOutlined
         ? "bg-background text-foreground"
         : "bg-bias-center text-foreground",
     },
@@ -79,7 +87,11 @@ export function BiasMeter({
   return (
     <div className={cn("w-full", className)}>
       <div
-        className={cn("flex w-full overflow-hidden rounded-sm", sizes.bar)}
+        className={cn(
+          "flex w-full overflow-hidden rounded-sm",
+          sizes.bar,
+          isOutlined ? "border border-border" : null,
+        )}
         role="img"
         aria-label={`AI-estimated political framing: left ${left}%, center ${center}%, right ${right}%`}
       >

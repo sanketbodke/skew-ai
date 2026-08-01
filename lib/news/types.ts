@@ -38,3 +38,25 @@ export interface HomeArticle {
   source: ArticleSourceSummary;
   analysis: ArticleAnalysisSummary;
 }
+
+/** Everything `article_analyses` holds for the details page (AGENTS.md §19). */
+export interface ArticleAnalysisDetail extends ArticleAnalysisSummary {
+  /**
+   * Neutral summary. Stored as one text field; blank-line-separated blocks are
+   * rendered as bullets, a single block as a paragraph.
+   */
+  summary: string;
+  framingNotes: string;
+  loadedTerms: string[];
+  disclaimer: string;
+  /** Model that produced the analysis, e.g. `gpt-4o-mini`. */
+  model: string;
+}
+
+export interface ArticleDetail extends HomeArticle {
+  /** Cleaned article body from `articles.raw_text`; paragraphs split by blank lines. */
+  rawText: string;
+  /** ISO-8601 UTC, as stored in `articles.analyzed_at`. */
+  analyzedAt: string;
+  analysis: ArticleAnalysisDetail;
+}

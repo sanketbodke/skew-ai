@@ -8,11 +8,7 @@ import { Button } from "@/components/ui/button";
  * Only Home is a route today. The rest are reference-comp surfaces outside the
  * SKEW scope (AGENTS.md §1), rendered inert rather than linked to 404s.
  */
-const NAV_ITEMS = [
-  { label: "For You", hasUpdates: true },
-  { label: "Local", hasUpdates: false },
-  { label: "Blindspot", hasUpdates: false },
-];
+const NAV_ITEMS = ["For You", "Local", "Blindspot"];
 
 export function SiteHeader() {
   return (
@@ -44,19 +40,13 @@ export function SiteHeader() {
               aria-hidden
             />
           </Link>
-          {NAV_ITEMS.map((item) => (
+          {NAV_ITEMS.map((label) => (
             <button
-              key={item.label}
+              key={label}
               type="button"
-              className="relative flex h-full items-center text-body-md text-muted-foreground transition-colors hover:text-foreground"
+              className="flex h-full items-center text-body-md text-muted-foreground transition-colors hover:text-foreground"
             >
-              {item.label}
-              {item.hasUpdates ? (
-                <span
-                  className="absolute -right-2 top-4 size-1.5 rounded-full bg-bias-left"
-                  aria-hidden
-                />
-              ) : null}
+              {label}
             </button>
           ))}
         </nav>

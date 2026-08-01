@@ -1,4 +1,4 @@
-import { MOCK_HOME_ARTICLES } from "@/lib/news/mock-articles";
+import { MOCK_ARTICLES } from "@/lib/news/mock-articles";
 import type { HomeArticle } from "@/lib/news/types";
 
 /** Cards shown on the home grid when no explicit limit is passed. */
@@ -15,7 +15,7 @@ export const HOME_ARTICLE_LIMIT = 12;
 export async function getHomeArticles(
   limit: number = HOME_ARTICLE_LIMIT,
 ): Promise<HomeArticle[]> {
-  return [...MOCK_HOME_ARTICLES]
+  return [...MOCK_ARTICLES]
     .sort(
       (a, b) =>
         new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
