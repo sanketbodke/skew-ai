@@ -1,13 +1,18 @@
 /**
  * View model for the news surfaces. The shape mirrors the Supabase read
- * `articles ⨝ article_analyses ⨝ sources` (AGENTS.md §7) so the mock source in
- * `mock-articles.ts` can later be swapped for `lib/supabase/queries/articles.ts`
- * without touching any component.
+ * `articles ⨝ article_analyses ⨝ sources` (AGENTS.md §7), which is what let
+ * `lib/supabase/queries/articles.ts` replace the original fixtures without a
+ * single component changing.
+ *
+ * Components import these types; they never see a database row. The mapping
+ * from row to view model lives in `lib/supabase/mappers.ts`.
  */
 
-export type SentimentLabel = "positive" | "neutral" | "negative";
+// Re-exported so every component keeps importing labels from `@/lib/news/types`
+// while the database stays their single source of truth (AGENTS.md §7).
+export type { BiasLabel, SentimentLabel } from "@/lib/supabase/types";
 
-export type BiasLabel = "left" | "center" | "right" | "mixed" | "unclear";
+import type { BiasLabel, SentimentLabel } from "@/lib/supabase/types";
 
 /** Subset of `article_analyses` the cards need (AGENTS.md §19). */
 export interface ArticleAnalysisSummary {

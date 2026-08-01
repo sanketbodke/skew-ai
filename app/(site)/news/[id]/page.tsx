@@ -12,19 +12,25 @@ import { ArticleHero } from "@/components/news/article-hero";
 import { BiasDistribution } from "@/components/news/bias-distribution";
 import { RelatedStories } from "@/components/news/related-stories";
 import { splitIntoBlocks } from "@/lib/format";
-import { getArticleById } from "@/lib/news/get-article";
-import { getRelatedArticles } from "@/lib/news/get-related-articles";
+import {
+  getArticleDetailById,
+  getRelatedArticles,
+} from "@/lib/supabase/queries/articles";
 
 interface NewsDetailsPageProps {
   /** Dynamic params are a promise in Next 16 and must be awaited. */
   params: Promise<{ id: string }>;
 }
 
+// The Clerk gate already forces this route to render per request; stating it
+// keeps the guarantee if the gate ever moves.
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({
   params,
 }: NewsDetailsPageProps): Promise<Metadata> {
   const { id } = await params;
-  const article = await getArticleById(id);
+  const article = await getArticleDetailById(id);
 
   if (!article) {
     return { title: "Article not found · SKEW News" };
@@ -47,7 +53,7 @@ const NewsDetailsPage = async ({ params }: NewsDetailsPageProps) => {
     return redirectToSignIn({ returnBackUrl: `/news/${id}` });
   }
 
-  const article = await getArticleById(id);
+  const article = await getArticleDetailById(id);
 
   if (!article) {
     notFound();
