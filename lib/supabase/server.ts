@@ -2,6 +2,7 @@ import "server-only";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+import { fetchWithRetry } from "@/lib/supabase/fetch-with-retry";
 import type { Database } from "@/lib/supabase/types";
 
 /**
@@ -46,6 +47,11 @@ export function createServiceClient(): SupabaseClient<Database> {
     // There is no end-user Supabase session: auth is Clerk, and this client acts
     // as the service role. Persisting or refreshing a session would be wrong.
     auth: { persistSession: false, autoRefreshToken: false },
+    // Retries dropped requests — and *only* dropped requests. HTTP errors are
+    // passed through untouched, so a 401 or a constraint violation still
+    // surfaces immediately instead of after three attempts. See the module for
+    // why this is installed here rather than in each query.
+    global: { fetch: fetchWithRetry },
   });
 
   return client;
