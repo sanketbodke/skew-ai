@@ -5,6 +5,7 @@ import {
   type HomeArticleRow,
 } from "@/lib/supabase/mappers";
 import { createServiceClient } from "@/lib/supabase/server";
+import type { ArticleInsert } from "@/lib/supabase/types";
 import type { ArticleDetail, HomeArticle } from "@/lib/news/types";
 
 /**
@@ -149,4 +150,96 @@ export async function getRelatedArticles(
 ): Promise<HomeArticle[]> {
   void articleId;
   return [];
+}
+
+/**
+ * AGENTS.md §9's **URL existence check**: "query in small chunks and never pass
+ * more than 15 URLs to a single `.in()` filter."
+ */
+export const MAX_URLS_PER_IN_QUERY = 15;
+
+/**
+ * Returns which of `urls` Supabase already stores, matching on either dedupe
+ * key (§10: "Use original URL and canonical URL for dedupe").
+ *
+ * Two queries per chunk rather than one `.or()`: article URLs routinely contain
+ * commas and parentheses, which are PostgREST's own filter delimiters inside an
+ * `.or()` string. `.in()` escapes its values properly, so splitting the work
+ * avoids a whole class of silent mismatches.
+ *
+ * Both filters are on `articles`' own columns, so the §21 joined-table filter
+ * gotcha does not apply here.
+ */
+export async function articleUrlsExist(urls: string[]): Promise<Set<string>> {
+  const existing = new Set<string>();
+
+  if (urls.length === 0) {
+    return existing;
+  }
+
+  const client = createServiceClient();
+  const unique = [...new Set(urls)];
+
+  for (let index = 0; index < unique.length; index += MAX_URLS_PER_IN_QUERY) {
+    const chunk = unique.slice(index, index + MAX_URLS_PER_IN_QUERY);
+
+    for (const column of ["url", "canonical_url"] as const) {
+      const { data, error } = await client
+        .from("articles")
+        .select("url, canonical_url")
+        .in(column, chunk);
+
+      if (error) {
+        throw new Error(
+          `articleUrlsExist failed on ${column}: ${error.message}`,
+        );
+      }
+
+      for (const row of data ?? []) {
+        existing.add(row.url);
+
+        if (row.canonical_url) {
+          existing.add(row.canonical_url);
+        }
+      }
+    }
+  }
+
+  return existing;
+}
+
+/** Postgres unique violation — another run inserted this article first. */
+const UNIQUE_VIOLATION = "23505";
+
+export type InsertArticleResult =
+  | { inserted: true; id: string }
+  | { inserted: false; duplicate: boolean };
+
+/**
+ * Appends one scraped article.
+ *
+ * Insert only — §10 makes articles append-only, so there is deliberately no
+ * update, upsert, or delete path in this module. The `url` / `canonical_url`
+ * unique constraints are the last line of dedupe defence behind
+ * `articleUrlsExist`, and losing that race is an ordinary outcome, not a
+ * failure: it comes back as `duplicate: true` for the caller to count.
+ */
+export async function insertArticle(
+  row: ArticleInsert,
+): Promise<InsertArticleResult> {
+  const { data, error } = await createServiceClient()
+    .from("articles")
+    .insert(row)
+    .select("id")
+    .single();
+
+  if (error) {
+    if (error.code === UNIQUE_VIOLATION) {
+      return { inserted: false, duplicate: true };
+    }
+
+    throw new Error(`insertArticle failed for ${row.url}: ${error.message}`);
+  }
+
+  return { inserted: true, id: data.id };
 }
