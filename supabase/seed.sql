@@ -3,19 +3,26 @@
 -- Run after `schema.sql` in Supabase Dashboard → SQL Editor. Idempotent: the
 -- `on conflict` clause makes re-running a no-op.
 --
--- These are the five sources AGENTS.md §11 names. Source URLs live here and in
--- the `sources` table only — §7 forbids hardcoding them inside scraping logic.
--- Every URL is a homepage entry page (§9); the scraper never crawls into
--- sublinks to find more listing pages.
+-- SKEW covers Indian news. Source URLs live here and in the `sources` table
+-- only — §7 forbids hardcoding them inside scraping logic. Every URL is a
+-- homepage entry page (§9); the scraper never crawls into sublinks to find more
+-- listing pages.
 --
--- `parser_strategy` is left null, meaning generic homepage extraction. The
--- scraping task sets a per-source strategy for any source where generic
--- extraction proves insufficient (§11). `logo_url` is optional and unused today.
+-- `parser_strategy` is left null, meaning generic homepage extraction; the
+-- per-host article-URL patterns and body selectors live in
+-- `lib/scraping/candidate-url.ts` (§11/§12). `logo_url` is optional and unused.
+--
+-- Three publishers, not five. The Hindu and Hindustan Times were probed through
+-- Oxylabs with JavaScript rendering on and expose **no** article links on their
+-- homepages — only section and topic pages — so they would cost a request per
+-- run and return no candidates. See `prompts/india-sources.md`.
+--
+-- The former US/UK sources (Reuters, NPR, Fox News, BBC, The Guardian) are left
+-- in the table with `active = false` rather than deleted: §8 only scrapes active
+-- rows, and deleting them would cascade into any articles they own.
 
 insert into public.sources (name, listing_url, active) values
-  ('Reuters',      'https://www.reuters.com/',       true),
-  ('NPR',          'https://www.npr.org/',           true),
-  ('Fox News',     'https://www.foxnews.com/',       true),
-  ('BBC',          'https://www.bbc.com/news',       true),
-  ('The Guardian', 'https://www.theguardian.com/us', true)
+  ('Times of India', 'https://timesofindia.indiatimes.com/', true),
+  ('Indian Express', 'https://indianexpress.com/',           true),
+  ('NDTV',           'https://www.ndtv.com/',                true)
 on conflict (listing_url) do nothing;

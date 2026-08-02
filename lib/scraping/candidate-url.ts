@@ -123,6 +123,46 @@ const HOST_RULES: Readonly<Record<string, HostRules>> = {
     extraRejectPatterns: [/\/(ng-interactive|commentisfree\/series)\//],
     bodySelectors: ['[data-gu-name="body"]', "#maincontent", "article"],
   },
+
+  // --- Indian publishers -------------------------------------------------
+  // Every pattern below matches a URL observed on the publisher's own homepage,
+  // fetched through Oxylabs with rendering on. None are from memory.
+
+  // Times of India. Keyed by the full host: `registeredHost` only strips a
+  // `www.` prefix, and this is a subdomain of indiatimes.com, not a www one.
+  // Observed: /world/us/his-grandfather-paid-2200-…/articleshow/132786790.cms
+  "timesofindia.indiatimes.com": {
+    articlePatterns: [/\/articleshow\/\d+\.cms$/],
+    extraRejectPatterns: [
+      // Observed on the homepage and shaped almost like an article:
+      // /world/middle-east/iran-us-war-live-updates-…/liveblog/132781111.cms
+      /\/liveblog\//,
+      /\/(videos|photos|web-stories|toiads_prebid)\//,
+    ],
+    bodySelectors: ["._s30J", "[data-articlebody]", "article"],
+  },
+  // Indian Express: /article/<section>[/<subsection>]/<slug>-<id>/
+  // Observed: /article/india/power-politics-and-indias-place-…-10813701/
+  //           /article/cities/delhi/nuh-live-samadhi-stunt-tragedy-…-10813037/
+  "indianexpress.com": {
+    articlePatterns: [
+      /^\/article\/[a-z0-9-]+(\/[a-z0-9-]+)?\/[a-z0-9-]+-\d{6,}\/?$/,
+    ],
+    extraRejectPatterns: [
+      /^\/(section|about|profile|videos|photos|web-stories)(\/|$)/,
+    ],
+    bodySelectors: [".story_details", "#pcl-full-content", "article"],
+  },
+  // NDTV: /<section>/<slug>-<id>. Direct fetches 403, so this host relies on
+  // the rendered retry in lib/pipeline/scrape.ts.
+  // Observed: /india-news/petrol-diesel-sales-in-india-rise-…-11856843
+  "ndtv.com": {
+    articlePatterns: [/^\/[a-z0-9-]+\/[a-z0-9-]+-\d{7,}\/?$/],
+    extraRejectPatterns: [
+      /^\/(video|videos|live-tv|photos|web-stories|education|cricket)(\/|$)/,
+    ],
+    bodySelectors: [".Art-exp_cn", '[itemprop="articleBody"]', "article"],
+  },
 };
 
 /** `www.bbc.com` → `bbc.com`. Subdomain-tolerant host comparison. */
