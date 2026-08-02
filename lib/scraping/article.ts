@@ -8,6 +8,7 @@ import {
   isLikelyArticleUrl,
   normalizeUrl,
 } from "@/lib/scraping/candidate-url";
+import { normalizeImageUrl } from "@/lib/scraping/image-url";
 import type { Source } from "@/lib/supabase/types";
 
 /**
@@ -337,7 +338,14 @@ function findDatePublished(node: unknown): string | undefined {
   return undefined;
 }
 
-/** og:image → twitter:image → the first sizeable image in the body. */
+/**
+ * og:image → twitter:image → the first sizeable image in the body.
+ *
+ * Uses `normalizeImageUrl`, **not** `normalizeUrl`: the latter strips the query
+ * string, which is where these CDNs keep their auth signature. Sharing the
+ * article-URL normaliser here is what broke Reuters, Guardian and NPR images —
+ * see `lib/scraping/image-url.ts`.
+ */
 function extractImageUrl($: cheerio.CheerioAPI, url: string): string | null {
   const candidates: (string | undefined)[] = [
     $('meta[property="og:image"]').attr("content"),
@@ -353,7 +361,7 @@ function extractImageUrl($: cheerio.CheerioAPI, url: string): string | null {
       continue;
     }
 
-    const absolute = normalizeUrl(candidate, url);
+    const absolute = normalizeImageUrl(candidate, url);
 
     if (absolute !== null) {
       return absolute;

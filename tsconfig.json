@@ -30,5 +30,9 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  // `scripts/` is run directly by Node's type stripping, not bundled by Next.
+  // That requires explicit `.ts` import specifiers, which this config's
+  // `bundler` resolution rejects — and loosening it for the app to accommodate
+  // a one-off maintenance script would be the wrong trade.
+  "exclude": ["node_modules", "scripts"]
 }

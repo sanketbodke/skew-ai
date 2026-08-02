@@ -1,7 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
-import { Info, Newspaper } from "lucide-react";
+import { Info } from "lucide-react";
 
+import { ArticleImage } from "@/components/news/article-image";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { BiasMeter } from "@/components/ui/bias-meter";
 import { formatConfidence, formatPublishedDate, titleCase } from "@/lib/format";
@@ -39,20 +39,13 @@ export function NewsCard({ article, priority = false, className }: NewsCardProps
       )}
     >
       <div className="relative aspect-[16/9] w-full bg-surface-strong">
-        {article.imageUrl ? (
-          <Image
-            src={article.imageUrl}
-            alt=""
-            fill
-            sizes={IMAGE_SIZES}
-            priority={priority}
-            className="object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-            <Newspaper className="size-8" aria-hidden />
-          </div>
-        )}
+        <ArticleImage
+          src={article.imageUrl}
+          alt=""
+          title={article.title}
+          sizes={IMAGE_SIZES}
+          priority={priority}
+        />
         {/* Framing is AI-estimated, not objective — the badge marks that. */}
         <span
           className="absolute right-2.5 top-2.5 rounded-full bg-background/90 p-1 text-foreground shadow-sm"

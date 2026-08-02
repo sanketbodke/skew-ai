@@ -1,7 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
-import { Bookmark, Clock, Info, Newspaper } from "lucide-react";
+import { Bookmark, Clock, Info } from "lucide-react";
 
+import { ArticleImage } from "@/components/news/article-image";
 import { BiasMeter, type BiasBreakdown } from "@/components/ui/bias-meter";
 import { cn } from "@/lib/utils";
 
@@ -41,19 +41,12 @@ export function ArticleCard({
       )}
     >
       <div className="relative aspect-[4/3] w-full shrink-0 overflow-hidden rounded-md bg-surface-strong sm:aspect-square sm:w-40">
-        {imageUrl ? (
-          <Image
-            src={imageUrl}
-            alt={imageAlt}
-            fill
-            sizes="(min-width: 640px) 10rem, 100vw"
-            className="object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-            <Newspaper className="size-8" aria-hidden />
-          </div>
-        )}
+        <ArticleImage
+          src={imageUrl ?? null}
+          alt={imageAlt}
+          title={title}
+          sizes="(min-width: 640px) 10rem, 100vw"
+        />
         {/* Framing is AI-estimated, not objective — the badge marks that. */}
         <span
           className="absolute right-2 top-2 rounded-full bg-background/90 p-1 text-muted-foreground shadow-sm"

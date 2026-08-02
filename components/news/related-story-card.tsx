@@ -1,7 +1,6 @@
-import Image from "next/image";
 import Link from "next/link";
-import { Newspaper } from "lucide-react";
 
+import { ArticleImage } from "@/components/news/article-image";
 import { formatPublishedDate } from "@/lib/format";
 import type { HomeArticle } from "@/lib/news/types";
 
@@ -13,19 +12,12 @@ export function RelatedStoryCard({ article }: RelatedStoryCardProps) {
   return (
     <article className="flex gap-3">
       <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-surface-strong">
-        {article.imageUrl ? (
-          <Image
-            src={article.imageUrl}
-            alt=""
-            fill
-            sizes="56px"
-            className="object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-            <Newspaper className="size-5" aria-hidden />
-          </div>
-        )}
+        <ArticleImage
+          src={article.imageUrl}
+          alt=""
+          title={article.title}
+          sizes="56px"
+        />
       </div>
 
       <div className="flex min-w-0 flex-col gap-1">

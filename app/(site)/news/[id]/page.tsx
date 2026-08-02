@@ -69,6 +69,7 @@ const NewsDetailsPage = async ({ params }: NewsDetailsPageProps) => {
           <ArticleHero
             imageUrl={article.imageUrl}
             sourceName={article.source.name}
+            title={article.title}
           />
           <BiasDistribution analysis={article.analysis} />
           <ArticleBody rawText={article.rawText} />
