@@ -108,3 +108,65 @@ export interface ScrapeOptions {
   sources: Source[];
   limitPerSource: number;
 }
+
+/**
+ * Why an article could not be analyzed (AGENTS.md §19).
+ *
+ * A string union for the same reason as `RejectionReason`: the summary groups
+ * failures by count, and free text would let a typo silently split one bucket
+ * into two.
+ */
+export type AnalysisFailureReason =
+  /** The model's response failed the Zod gate twice, or its percentages did not describe a whole. */
+  | "invalid-output"
+  /** The provider call itself failed — transport error, timeout, or an unparseable response. */
+  | "model-error"
+  /** The stored article had no usable body text to analyze. */
+  | "missing-text"
+  /** The analysis row could not be written. */
+  | "insert-failed"
+  /** The analysis was saved but `analyzed_at` could not be set. */
+  | "update-failed";
+
+/** One article's outcome. `skipped` means another run analyzed it first. */
+export interface ArticleAnalysisResult {
+  articleId: string;
+  title: string;
+  status: "analyzed" | "skipped" | "failed";
+  /** Null unless `status` is `failed`. */
+  reason: AnalysisFailureReason | null;
+  /** Null unless `status` is `failed`; never contains a credential (§21). */
+  message: string | null;
+}
+
+/**
+ * The §19 run summary — logged to the console, written to `logs` as a single
+ * `analyze.summary` row, and returned as the `POST /api/analyze` response body.
+ */
+export interface AnalysisSummary {
+  status: "completed" | "failed";
+  /** Pending articles when the run started, before any were processed. */
+  pending: number;
+  analyzed: number;
+  skipped: number;
+  failed: number;
+  batches: number;
+  durationMs: number;
+  /** Only non-zero reasons appear, so an empty object means a clean run. */
+  failureReasons: Partial<Record<AnalysisFailureReason, number>>;
+  articles: ArticleAnalysisResult[];
+}
+
+/**
+ * Input to an analysis run. Every field is optional, and the default — analyze
+ * every pending article — is what §19 requires: no cap at 10, no hardcoding to
+ * the latest scrape, specific ids, or specific sources.
+ */
+export interface AnalyzeOptions {
+  /** Stop after this many articles. Unset means "until none are pending". */
+  limit?: number;
+  /** Analyze only these articles, and only if they are pending. */
+  articleIds?: string[];
+  /** Overrides `ANALYSIS_BATCH_SIZE` for this run. */
+  batchSize?: number;
+}

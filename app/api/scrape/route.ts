@@ -1,5 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
-
+import { isAuthorized } from "@/lib/api/admin-auth";
 import {
   DEFAULT_LIMIT_PER_SOURCE,
   MAX_LIMIT_PER_SOURCE,
@@ -28,31 +27,6 @@ export const maxDuration = 300;
 interface ScrapeRequestBody {
   sources?: string[];
   limitPerSource?: number;
-}
-
-/**
- * §15: the shared admin secret, as the `x-SKEW-admin-secret` header.
- *
- * Compared in constant time. The length check comes first because
- * `timingSafeEqual` throws on mismatched buffer lengths — and length alone is
- * not a useful oracle for a secret of unknown length.
- */
-function isAuthorized(request: Request): boolean {
-  const expected = process.env.SKEW_ADMIN_SECRET;
-  const provided = request.headers.get("x-SKEW-admin-secret");
-
-  if (!expected || !provided) {
-    return false;
-  }
-
-  const expectedBytes = Buffer.from(expected);
-  const providedBytes = Buffer.from(provided);
-
-  if (expectedBytes.length !== providedBytes.length) {
-    return false;
-  }
-
-  return timingSafeEqual(expectedBytes, providedBytes);
 }
 
 /**

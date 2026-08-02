@@ -5,7 +5,10 @@ import {
   type HomeArticleRow,
 } from "@/lib/supabase/mappers";
 import { createServiceClient } from "@/lib/supabase/server";
-import type { ArticleInsert } from "@/lib/supabase/types";
+import type {
+  ArticleAnalysisInsert,
+  ArticleInsert,
+} from "@/lib/supabase/types";
 import type { ArticleDetail, HomeArticle } from "@/lib/news/types";
 
 /**
@@ -155,8 +158,176 @@ export async function getRelatedArticles(
 /**
  * AGENTS.md §9's **URL existence check**: "query in small chunks and never pass
  * more than 15 URLs to a single `.in()` filter."
+ *
+ * `getPendingArticles` reuses this ceiling for its id chunks rather than
+ * inventing a second one — same constraint, same number.
  */
 export const MAX_URLS_PER_IN_QUERY = 15;
+
+/**
+ * The §19 pending-analysis select.
+ *
+ * `article_analyses ( id )` is a plain embed, **not** `!inner`: the whole point
+ * is to find articles where that side is absent. `sources!inner` is inner
+ * because an article without a source is a broken row, not a pending one.
+ */
+const PENDING_SELECT = `
+  id,
+  title,
+  url,
+  published_at,
+  raw_text,
+  analyzed_at,
+  sources!inner ( id, name ),
+  article_analyses ( id )
+` as const;
+
+interface PendingArticleRow {
+  id: string;
+  title: string;
+  url: string;
+  published_at: string;
+  raw_text: string;
+  analyzed_at: string | null;
+  sources: { id: string; name: string } | { id: string; name: string }[] | null;
+  /** Null when no analysis exists — `article_id` is unique, so never a list. */
+  article_analyses: { id: string } | { id: string }[] | null;
+}
+
+/** An article awaiting analysis, in the shape the pipeline prompts with. */
+export interface PendingArticle {
+  id: string;
+  title: string;
+  url: string;
+  publishedAt: string;
+  rawText: string;
+  sourceName: string;
+}
+
+/** True when the embed came back empty — i.e. the article has no analysis row. */
+function hasNoAnalysis(row: PendingArticleRow): boolean {
+  const analysis = row.article_analyses;
+
+  if (analysis === null || analysis === undefined) {
+    return true;
+  }
+
+  return Array.isArray(analysis) && analysis.length === 0;
+}
+
+function toPendingArticle(row: PendingArticleRow): PendingArticle {
+  const source = Array.isArray(row.sources) ? row.sources[0] : row.sources;
+
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    publishedAt: new Date(row.published_at).toISOString(),
+    rawText: row.raw_text,
+    // `sources!inner` guarantees the join, but the name is only used for prompt
+    // attribution, so a surprise here degrades rather than throwing mid-run.
+    sourceName: source?.name ?? "Unknown source",
+  };
+}
+
+/**
+ * AGENTS.md §19's **pending-analysis check**.
+ *
+ * An article is pending when **no `article_analyses` row exists for it** — never
+ * `analyzed_at IS NULL` alone, which §19 warns can be set while the analysis row
+ * is absent (e.g. after a manual delete). Such an article is genuinely
+ * unanalyzed and must be picked up again; testing `analyzed_at` would skip it
+ * forever.
+ *
+ * Two layers do that job:
+ *
+ *   1. `.is("article_analyses", null)` — PostgREST's filter on an *embedded
+ *      resource*, which is not the §21 gotcha (that is about
+ *      `.eq('foreignTable.column', …)`, a filter on a joined *column*, which
+ *      generates broken SQL). Verified against this project's database:
+ *      `article_analyses=not.is.null` returns no rows while
+ *      `article_analyses=is.null` returns rows, so it genuinely filters.
+ *   2. `hasNoAnalysis` in JavaScript — the actual gate. Layer 1 only keeps a
+ *      backfill from paging the whole table. If PostgREST ever stopped honouring
+ *      it, the cost would be extra reads, never a re-analyzed article.
+ */
+export async function getPendingArticles(
+  options: { limit?: number; articleIds?: string[] } = {},
+): Promise<PendingArticle[]> {
+  const { limit, articleIds } = options;
+  const client = createServiceClient();
+
+  const runQuery = async (ids?: string[]): Promise<PendingArticleRow[]> => {
+    let query = client
+      .from("articles")
+      .select(PENDING_SELECT)
+      // Filters the embedded resource, not one of its columns — see above.
+      .is("article_analyses", null)
+      .order("published_at", { ascending: false });
+
+    if (ids) {
+      query = query.in("id", ids);
+    }
+
+    if (limit !== undefined) {
+      query = query.limit(limit);
+    }
+
+    const { data, error } = await query.overrideTypes<
+      PendingArticleRow[],
+      { merge: false }
+    >();
+
+    if (error) {
+      throw new Error(`getPendingArticles failed: ${error.message}`);
+    }
+
+    return data ?? [];
+  };
+
+  let rows: PendingArticleRow[];
+
+  if (articleIds === undefined) {
+    rows = await runQuery();
+  } else if (articleIds.length === 0) {
+    rows = [];
+  } else {
+    rows = [];
+
+    // Chunked for the same reason `articleUrlsExist` chunks: a long `.in()` list
+    // is a long URL, and PostgREST has limits we should not discover in prod.
+    for (
+      let index = 0;
+      index < articleIds.length;
+      index += MAX_URLS_PER_IN_QUERY
+    ) {
+      rows.push(
+        ...(await runQuery(
+          articleIds.slice(index, index + MAX_URLS_PER_IN_QUERY),
+        )),
+      );
+    }
+  }
+
+  const pending = rows.filter(hasNoAnalysis).map(toPendingArticle);
+
+  // `limit` is applied per query, so a chunked id run can overshoot it.
+  return limit === undefined ? pending : pending.slice(0, limit);
+}
+
+/** Counts articles awaiting analysis, using the same rule as `getPendingArticles`. */
+export async function countPendingArticles(): Promise<number> {
+  const { count, error } = await createServiceClient()
+    .from("articles")
+    .select("id, article_analyses ( id )", { count: "exact", head: true })
+    .is("article_analyses", null);
+
+  if (error) {
+    throw new Error(`countPendingArticles failed: ${error.message}`);
+  }
+
+  return count ?? 0;
+}
 
 /**
  * Returns which of `urls` Supabase already stores, matching on either dedupe
@@ -242,4 +413,59 @@ export async function insertArticle(
   }
 
   return { inserted: true, id: data.id };
+}
+
+export type SaveAnalysisResult =
+  | { status: "saved" }
+  /** Another run wrote the analysis first. `analyzed_at` is still reconciled. */
+  | { status: "duplicate" }
+  | { status: "insert-failed"; message: string }
+  | { status: "update-failed"; message: string };
+
+/**
+ * Writes one analysis and marks its article analyzed (AGENTS.md §19).
+ *
+ * The order is the contract: **insert first, then set `analyzed_at`**. There is
+ * no transaction across two supabase-js calls, so one of them can land alone,
+ * and only this ordering fails safe.
+ *
+ *   * Insert succeeds, update fails → the article has its analysis but stays off
+ *     the site (`getHomeArticles` filters on `analyzed_at`), and is not
+ *     re-analyzed, because pending detection is join-based. The next run repairs
+ *     it for free.
+ *   * The reverse order → an article marked analyzed with no analysis to show,
+ *     which is exactly the broken state §19 warns about.
+ *
+ * Append-only, like `insertArticle`: no update or delete path for an analysis
+ * that already exists. Expected database rejections come back as typed outcomes
+ * rather than exceptions, so the run can count one bad article and continue.
+ */
+export async function saveAnalysis(
+  articleId: string,
+  row: ArticleAnalysisInsert,
+): Promise<SaveAnalysisResult> {
+  const client = createServiceClient();
+  const { error: insertError } = await client
+    .from("article_analyses")
+    .insert(row);
+
+  // `article_id` is unique, so a 23505 means a concurrent run got there first.
+  // That is a benign race with a correct result already in the table, not a
+  // failure — fall through and make sure `analyzed_at` matches reality.
+  const duplicate = insertError?.code === UNIQUE_VIOLATION;
+
+  if (insertError && !duplicate) {
+    return { status: "insert-failed", message: insertError.message };
+  }
+
+  const { error: updateError } = await client
+    .from("articles")
+    .update({ analyzed_at: new Date().toISOString() })
+    .eq("id", articleId);
+
+  if (updateError) {
+    return { status: "update-failed", message: updateError.message };
+  }
+
+  return { status: duplicate ? "duplicate" : "saved" };
 }
