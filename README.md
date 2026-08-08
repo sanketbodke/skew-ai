@@ -1,33 +1,166 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SKEW
 
-## Getting Started
+AI-powered news analysis. SKEW scrapes real articles from configured publishers,
+has a model read each one for tone and political framing, stores the result in
+Postgres, and presents it as a reader-friendly feed.
 
-First, run the development server:
+Every figure on the site is **AI-estimated from the article's own text** — never
+from the publisher's reputation — and is labelled as such. It is an automated
+reading, not an objective measure, and it can be wrong.
+
+`AGENTS.md` is the specification this codebase is built against; where this file
+and that one disagree, `AGENTS.md` wins.
+
+---
+
+## Features
+
+**Reading**
+
+- **Home feed** — analyzed articles newest first, each card showing source, image,
+  date, sentiment, framing label, the left/center/right split, and confidence.
+- **Topic filter** — a rail of 12 topics assigned by the model from a closed
+  vocabulary. Chips are links, so `/?topic=politics` is shareable and survives a
+  reload. A topic with no articles says so rather than disappearing.
+- **Article detail** — the full analysis: neutral summary, sentiment, framing
+  percentages, confidence, framing notes, loaded terms quoted verbatim from the
+  article, the disclaimer, and which model produced it.
+- **Related articles** — up to five nearest neighbours by cosine similarity over
+  pgvector embeddings. Hidden entirely when the current article has no embedding.
+- **Dark mode** — Light / Dark / Auto. "Auto" follows the OS through CSS alone; an
+  explicit choice is a cookie the server reads, so the right theme is in the first
+  byte of HTML with no flash and no blocking script.
+- **Auth** — Clerk gates the article detail pages; the feed is public.
+
+**Pipeline**
+
+- **Scraping** — Oxylabs fetches each active source's homepage, Cheerio extracts
+  candidate story links, and non-article URLs (category, tag, author, live, show,
+  product, corporate pages) are rejected *before* any detail page is fetched.
+- **Validation** — an article is stored only with a real title, body, image, and
+  published date; boilerplate, nav, ads, and script dumps are stripped first.
+  Storage is append-only and deduped on URL and canonical URL.
+- **Analysis** — one structured model call per article, validated with Zod before
+  anything is written. Bad output is retried once, then counted and stepped over;
+  a single bad article never takes down a run.
+- **Backfill passes** — analyses missing an embedding or missing topics are
+  repaired on the next run. Both are necessary: the pending-analysis check matches
+  articles with *no* analysis row, so a row that exists but is incomplete would
+  otherwise never be revisited.
+- **Scheduling** — Oxylabs Scheduler scrapes hourly; a cron trigger turns those
+  stored results into analyzed articles 15 minutes later. See below.
+- **Logs** — every run writes a summary row, with per-batch counts and grouped
+  failure reasons on the console while it runs.
+
+---
+
+## Tools
+
+| | Used for |
+|---|---|
+| [Next.js 16](https://nextjs.org) (App Router, Turbopack) | Framework — RSC pages, route handlers, cron entry point |
+| [React 19](https://react.dev) | UI, with `useSyncExternalStore` for theme and clock state |
+| [TypeScript](https://www.typescriptlang.org) | Everywhere; `any` is avoided by policy |
+| [Tailwind CSS v4](https://tailwindcss.com) | Styling via semantic design tokens, so one `.dark` block themes the site |
+| [Clerk](https://clerk.com) | Authentication and the account menu |
+| [Supabase](https://supabase.com) (Postgres) | Source of truth for sources, articles, analyses, logs, schedules |
+| [pgvector](https://github.com/pgvector/pgvector) | 1536-dim embeddings + IVFFlat cosine index behind Related Articles |
+| [Oxylabs Web Scraper API](https://oxylabs.io) + Scheduler | Fetching homepages and article pages; hourly scheduled runs |
+| [Cheerio](https://cheerio.js.org) | Server-side HTML parsing and link/article extraction |
+| [Vercel AI SDK 7](https://ai-sdk.dev) | Model calls with schema-enforced structured output |
+| [Groq](https://groq.com) — `openai/gpt-oss-120b` | Article analysis and topic classification |
+| [Google Gemini](https://ai.google.dev) — `gemini-embedding-2` | Embeddings at 1536 dimensions |
+| [Zod 4](https://zod.dev) | Validating model output before it reaches the database |
+| [Lucide](https://lucide.dev) | Icons |
+| [PostHog](https://posthog.com) | Product analytics and client error capture |
+| [Vercel Cron](https://vercel.com/docs/cron-jobs) | Firing the automatic pipeline |
+
+**Provider note.** `AGENTS.md` §6 specifies the OpenAI provider. Analysis runs on
+Groq and embeddings on Google instead, because the project's OpenAI account has no
+quota and Groq hosts no embedding models. `OPENAI_API_KEY` is currently read by
+nothing; restoring OpenAI is a provider swap in `lib/ai/`.
+
+**UI components are hand-written.** `components/ui/` follows shadcn/ui's token
+naming (`background` / `foreground` / `muted-foreground` / `border`) so shadcn
+components drop in later without remapping, but no component library is installed.
+
+---
+
+## Getting started
+
+Requires Node 20+ and a Supabase project.
+
+```bash
+npm install
+cp .env.example .env.local   # then fill it in
+```
+
+Apply the database schema before the first run — `supabase/schema.sql` is the full
+desired state, idempotent, and safe to re-run. Paste it into **Supabase Dashboard →
+SQL Editor → New query → Run**. Enable the `vector` extension under **Database →
+Extensions** first if it is not already on.
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Then open [http://localhost:3000](http://localhost:3000). The feed is empty until
+you scrape and analyze:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+curl -X POST http://localhost:3000/api/scrape \
+  -H "Content-Type: application/json" \
+  -H "x-SKEW-admin-secret: $SKEW_ADMIN_SECRET" -d '{}'
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+curl -X POST http://localhost:3000/api/analyze \
+  -H "Content-Type: application/json" \
+  -H "x-SKEW-admin-secret: $SKEW_ADMIN_SECRET" -d '{}'
+```
 
-## Learn More
+Watch the dev-server terminal — scrape and analysis progress is logged there.
+Articles reach the site only once `analyzed_at` is set, which happens after both
+the analysis and its embedding are stored.
 
-To learn more about Next.js, take a look at the following resources:
+### Scripts
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Command | |
+|---|---|
+| `npm run dev` | Dev server |
+| `npm run build` | Production build |
+| `npm run start` | Serve the production build |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Environment
+
+`.env.example` is the canonical list. Only `NEXT_PUBLIC_*` values may reach the
+browser; everything else is server-only, and Supabase's service-role key, the
+Oxylabs credentials, the model keys, and `SKEW_ADMIN_SECRET` must never be exposed
+to client code. `CRON_SECRET` is injected by Vercel and does **not** belong in
+`.env.local`.
+
+---
+
+## API
+
+Every route that starts or mutates work requires the `x-SKEW-admin-secret` header
+and answers `401` without it. Read routes are `GET`, action routes are `POST`.
+
+| Route | |
+|---|---|
+| `POST /api/scrape` | Scrape selected sources on demand |
+| `POST /api/analyze` | Analyze + embed everything pending, and run the backfills |
+| `POST /api/oxylabs/schedules` | Create/sync the hourly Oxylabs schedules |
+| `POST /api/oxylabs/scheduled-results/process` | Turn stored scheduled results into articles |
+| `GET /api/sources` | Configured sources |
+| `GET /api/oxylabs/schedules` | Stored schedule rows |
+| `GET /api/oxylabs/runs` | Per-run job results |
+| `GET /api/cron/pipeline` | Internal only — protected by `CRON_SECRET`, not `SKEW_ADMIN_SECRET` |
+
+The cron route is `GET` because Vercel Cron only sends GET requests. It is the one
+exception to the rule above.
+
+---
 
 ## Automatic pipeline (AGENTS.md §18)
 
@@ -104,8 +237,11 @@ curl https://<your-domain>/api/oxylabs/runs      -H "x-SKEW-admin-secret: $SKEW_
 Articles only appear on the site once `analyzed_at` is set, which happens after
 both the analysis and its embedding are stored.
 
-## Deploy on Vercel
+## Deploy
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Deploy on [Vercel](https://vercel.com/new). Set every variable from `.env.example`
+in **Settings → Environment Variables**, plus `CRON_SECRET`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`supabase/schema.sql` is **not** applied by the deploy. Point a new environment at
+a different Supabase project and you must run that file against it first, or the
+home page will fail with `Could not find the function public.list_home_articles`.
