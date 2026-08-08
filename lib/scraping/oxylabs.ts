@@ -69,6 +69,19 @@ interface OxylabsCredentials {
   password: string;
 }
 
+/**
+ * The HTTP Basic header both Oxylabs clients send.
+ *
+ * Exported so `lib/scraping/oxylabs-scheduler.ts` shares this exact credential
+ * read rather than repeating it. Two copies would be two places to leak a
+ * credential into a message and two places to fix when the env vars change.
+ */
+export function oxylabsAuthHeader(): string {
+  const { username, password } = readCredentials();
+
+  return `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+}
+
 function readCredentials(): OxylabsCredentials {
   const username = process.env.OXY_WSA_USERNAME;
   const password = process.env.OXY_WSA_PASSWORD;
@@ -142,8 +155,7 @@ async function attemptFetch(
   url: string,
   render: boolean,
 ): Promise<FetchedPage> {
-  const { username, password } = readCredentials();
-  const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+  const authorization = oxylabsAuthHeader();
 
   const payload: Record<string, string> = { source: "universal", url };
   if (render) {

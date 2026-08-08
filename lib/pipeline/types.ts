@@ -109,6 +109,63 @@ export interface ScrapeOptions {
   limitPerSource: number;
 }
 
+/** One source's outcome from a schedule sync (AGENTS.md §18). */
+export interface ScheduleSyncEntry {
+  sourceId: string;
+  sourceName: string;
+  scheduleId: string | null;
+  action: "created" | "deactivated" | "skipped" | "failed";
+  /** Null unless `action` is `failed`; never contains a credential (§21). */
+  error: string | null;
+}
+
+/** The result of `POST /api/oxylabs/schedules` (AGENTS.md §18). */
+export interface ScheduleSyncSummary {
+  status: "completed" | "failed";
+  activeSources: number;
+  created: number;
+  /** Schedules switched off because their source is no longer active. */
+  deactivated: number;
+  /** Schedules live on Oxylabs with no row in `oxylabs_schedules` (§18). */
+  orphansDeactivated: number;
+  skipped: number;
+  failed: number;
+  durationMs: number;
+  sources: ScheduleSyncEntry[];
+}
+
+/**
+ * The result of processing scheduled results (AGENTS.md §18).
+ *
+ * Extends the §9 scrape summary rather than inventing a parallel shape — the two
+ * modes run the identical pipeline, so they report identically. The extra fields
+ * describe only what is unique to the scheduled path: which stored jobs were
+ * consumed and how many are still waiting.
+ */
+export interface ScheduleProcessSummary extends ScrapeSummary {
+  schedulesChecked: number;
+  jobsProcessed: number;
+  /**
+   * Completed jobs left for the next pass because this one hit its per-schedule
+   * cap. Non-zero here is the signal that a backlog is draining, not that work
+   * was silently dropped.
+   */
+  jobsRemaining: number;
+  jobsFaulted: number;
+}
+
+/** The result of one `GET /api/cron/pipeline` tick (AGENTS.md §18). */
+export interface CronPipelineSummary {
+  status: "completed" | "partial" | "failed";
+  /** Null when step one threw; `error` then says why. */
+  process: ScheduleProcessSummary | null;
+  processError: string | null;
+  /** Null when step two threw — which §18 says must be attempted regardless. */
+  analysis: AnalysisSummary | null;
+  analysisError: string | null;
+  durationMs: number;
+}
+
 /**
  * Why an article could not be analyzed (AGENTS.md §19).
  *
