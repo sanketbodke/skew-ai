@@ -84,6 +84,35 @@ create table if not exists public.article_analyses (
     check (left_percentage + center_percentage + right_percentage = 100)
 );
 
+-- Topic vocabulary. Mirrors `lib/news/topics.ts` exactly — the two files must be
+-- changed together, or an analysis carrying an unknown slug is rejected at
+-- insert time, mid-run.
+--
+-- `default '{}'` rather than NOT NULL with no default because every analysis
+-- written before this column existed needs a value. An empty array is also the
+-- marker the pipeline's topic backfill pass looks for, in the same way a null
+-- embedding marks a row for the §20 backfill: §19's pending check matches
+-- articles with *no* analysis row, so it will never pick these up on its own.
+alter table public.article_analyses
+  add column if not exists topics text[] not null default '{}';
+
+alter table public.article_analyses
+  drop constraint if exists article_analyses_topics_vocabulary;
+alter table public.article_analyses
+  add constraint article_analyses_topics_vocabulary check (
+    topics <@ array[
+      'politics','business-markets','technology','artificial-intelligence',
+      'sports','health','science','climate-environment','world',
+      'crime-justice','entertainment','education'
+    ]::text[]
+  );
+
+-- GIN, because the only query against this column is the containment test
+-- `topics @> array[slug]` in `list_home_articles` below.
+create index if not exists article_analyses_topics_idx
+  on public.article_analyses using gin (topics);
+
+
 -- §20. Nullable on purpose: the analysis row is written first and the embedding
 -- can legitimately be absent for a moment (or fail), which is precisely what the
 -- pipeline's backfill pass looks for. `articles.analyzed_at` stays null until
@@ -177,6 +206,82 @@ as $$
     and a.analyzed_at is not null
     and a.id <> p_article_id
   order by an.embedding operator(extensions.<=>) p_embedding
+  limit p_limit;
+$$;
+
+
+-- ---------------------------------------------------------------------------
+-- list_home_articles — the home feed, optionally filtered to one topic.
+--
+-- This exists as a function for the same reason `match_related_articles` does:
+-- the filter is on a joined table's column, and AGENTS.md §21 rules out
+-- `.eq('article_analyses.topics', …)` because supabase-js generates broken
+-- PostgREST SQL for foreign-column filters.
+--
+-- Querying from `article_analyses` instead would put `topics` on the owning
+-- table, but it would move the `published_at` ordering and the `analyzed_at`
+-- filter onto the embed — the same problem, one table over. So the filter,
+-- ordering, and limit all live here, in SQL, where they can be expressed once
+-- and correctly.
+--
+-- `p_topic` null means no filter, which is the unfiltered home feed. That keeps
+-- both views on one code path rather than leaving the default feed on a separate
+-- PostgREST query that could drift.
+--
+-- Returns flat columns, like `match_related_articles`, so `lib/supabase/mappers.ts`
+-- has a matching row type and mapper.
+--
+-- SECURITY INVOKER with an empty search_path, matching the other functions here:
+-- a SECURITY DEFINER function would bypass RLS, and an unpinned search_path is
+-- flagged by the Supabase advisors.
+-- ---------------------------------------------------------------------------
+create or replace function public.list_home_articles(
+  p_topic text default null,
+  p_limit int default 12
+)
+returns table (
+  id uuid,
+  title text,
+  url text,
+  image_url text,
+  published_at timestamptz,
+  source_id uuid,
+  source_name text,
+  sentiment_score real,
+  sentiment_label text,
+  bias_label text,
+  left_percentage int,
+  center_percentage int,
+  right_percentage int,
+  confidence real
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select
+    a.id,
+    a.title,
+    a.url,
+    a.image_url,
+    a.published_at,
+    s.id,
+    s.name,
+    an.sentiment_score,
+    an.sentiment_label,
+    an.bias_label,
+    an.left_percentage,
+    an.center_percentage,
+    an.right_percentage,
+    an.confidence
+  from public.articles a
+  join public.article_analyses an on an.article_id = a.id
+  join public.sources s on s.id = a.source_id
+  -- Same rule as everywhere else: nothing reaches the site before it is analyzed.
+  where a.analyzed_at is not null
+    and (p_topic is null or an.topics @> array[p_topic])
+  order by a.published_at desc
   limit p_limit;
 $$;
 

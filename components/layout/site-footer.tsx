@@ -1,79 +1,17 @@
-import { Logo } from "@/components/brand/logo";
-import {
-  InstagramIcon,
-  LinkedInIcon,
-  XIcon,
-  YouTubeIcon,
-} from "@/components/layout/social-icons";
-
-/** Marketing surfaces that do not exist yet, so the links are inert. */
-const LINK_COLUMNS = [
-  { heading: "Company", links: ["About", "Careers", "Press", "Contact"] },
-  {
-    heading: "Help",
-    links: ["Help Center", "Guides", "Privacy Policy", "Terms of Service"],
-  },
-];
-
-const SOCIALS = [
-  { label: "X", Icon: XIcon },
-  { label: "LinkedIn", Icon: LinkedInIcon },
-  { label: "Instagram", Icon: InstagramIcon },
-  { label: "YouTube", Icon: YouTubeIcon },
-];
-
+/**
+ * One line, and that is the whole footer.
+ *
+ * The reference comp drew a four-column band — brand, Company and Help link
+ * lists, social icons — but none of those destinations exist (AGENTS.md §1) and
+ * every one of them rendered as a button that did nothing on click. The brand
+ * lockup went with them: the header already carries it, and repeating it above a
+ * copyright line was the only thing giving this band any height.
+ */
 export function SiteFooter() {
   return (
-    <footer className="bg-surface-dark text-background">
-      <div className="container-page grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4">
-        <div>
-          <Logo size="sm" align="start" inverted />
-          <p className="mt-4 max-w-[14rem] text-body-sm text-background/70">
-            Balanced news coverage powered by AI.
-          </p>
-        </div>
-
-        {LINK_COLUMNS.map((column) => (
-          <div key={column.heading}>
-            <h2 className="text-body-sm font-semibold text-background">
-              {column.heading}
-            </h2>
-            <ul className="mt-4 flex flex-col gap-2.5">
-              {column.links.map((link) => (
-                <li key={link}>
-                  <button
-                    type="button"
-                    className="text-body-sm text-background/70 transition-colors hover:text-background"
-                  >
-                    {link}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-
-        <div>
-          <h2 className="text-body-sm font-semibold text-background">Connect</h2>
-          <div className="mt-4 flex items-center gap-4">
-            {SOCIALS.map(({ label, Icon }) => (
-              <button
-                key={label}
-                type="button"
-                className="text-background/70 transition-colors hover:text-background"
-              >
-                <Icon className="size-5" />
-                <span className="sr-only">{label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="border-t border-background/10">
-        <div className="container-page py-4 text-caption text-background/60">
-          © {new Date().getFullYear()} SKEW News. All rights reserved.
-        </div>
+    <footer className="border-t border-band-foreground/10 bg-band text-band-foreground">
+      <div className="container-page py-4 text-caption text-band-foreground/60">
+        © {new Date().getFullYear()} SKEW News. All rights reserved.
       </div>
     </footer>
   );

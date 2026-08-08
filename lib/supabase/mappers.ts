@@ -42,16 +42,6 @@ interface AnalysisDetailEmbed extends AnalysisSummaryEmbed {
   model: string;
 }
 
-export interface HomeArticleRow {
-  id: string;
-  title: string;
-  url: string;
-  image_url: string;
-  published_at: string;
-  sources: Embedded<SourceEmbed>;
-  article_analyses: Embedded<AnalysisSummaryEmbed>;
-}
-
 export interface ArticleDetailRow {
   id: string;
   title: string;
@@ -65,15 +55,16 @@ export interface ArticleDetailRow {
 }
 
 /**
- * A row from the `match_related_articles` RPC (AGENTS.md §20).
+ * A row from either of the article-listing RPCs — `list_home_articles` (the home
+ * feed and its topic filter) or `match_related_articles` (AGENTS.md §20).
  *
  * Flat, not embedded: a set-returning function cannot produce PostgREST's nested
  * shape, so the source and analysis columns arrive alongside the article's own
- * rather than under `sources` / `article_analyses`. That is the only reason this
- * needs its own type and mapper instead of reusing `HomeArticleRow` — the view
- * model it produces is the same `HomeArticle` the cards already render.
+ * rather than under `sources` / `article_analyses`. Both functions were written
+ * to return the same columns in the same order precisely so one row type and one
+ * mapper serve both.
  */
-export interface RelatedArticleRow {
+export interface HomeArticleRpcRow {
   id: string;
   title: string;
   url: string;
@@ -88,6 +79,10 @@ export interface RelatedArticleRow {
   center_percentage: number;
   right_percentage: number;
   confidence: number;
+}
+
+/** `match_related_articles` adds the distance it ordered by. */
+export interface RelatedArticleRow extends HomeArticleRpcRow {
   /** Cosine similarity, `1 - distance`. Used for ordering in SQL, not rendered. */
   similarity: number;
 }
@@ -138,28 +133,15 @@ function toAnalysisDetail(analysis: AnalysisDetailEmbed): ArticleAnalysisDetail 
   };
 }
 
-export function toHomeArticle(row: HomeArticleRow): HomeArticle {
-  const source = requireEmbedded(row.sources, "source", row.id);
-  const analysis = requireEmbedded(row.article_analyses, "analysis", row.id);
-
-  return {
-    id: row.id,
-    title: row.title,
-    url: row.url,
-    imageUrl: row.image_url,
-    publishedAt: toIsoUtc(row.published_at),
-    source: { id: source.id, name: source.name },
-    analysis: toAnalysisSummary(analysis),
-  };
-}
-
 /**
- * Maps one `match_related_articles` row to the same view model the home cards
- * use, so `RelatedStoryCard` renders a related article and a home article
- * identically. `similarity` is deliberately dropped: it ordered the query, and
- * showing a cosine score to a reader would mean nothing.
+ * Maps one listing-RPC row to the view model the cards render, so a home
+ * article, a topic-filtered article, and a related article are all the same
+ * shape by the time a component sees them.
+ *
+ * `similarity` is deliberately dropped when it is present: it ordered the query,
+ * and a cosine score would mean nothing to a reader.
  */
-export function toRelatedArticle(row: RelatedArticleRow): HomeArticle {
+export function toHomeArticleFromRpc(row: HomeArticleRpcRow): HomeArticle {
   return {
     id: row.id,
     title: row.title,
@@ -178,6 +160,9 @@ export function toRelatedArticle(row: RelatedArticleRow): HomeArticle {
     }),
   };
 }
+
+/** `match_related_articles` rows map identically; see `toHomeArticleFromRpc`. */
+export const toRelatedArticle = toHomeArticleFromRpc;
 
 export function toArticleDetail(row: ArticleDetailRow): ArticleDetail {
   const source = requireEmbedded(row.sources, "source", row.id);

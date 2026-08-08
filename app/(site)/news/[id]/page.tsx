@@ -5,7 +5,6 @@ import { auth } from "@clerk/nextjs/server";
 import { AiSummaryCard } from "@/components/analysis/ai-summary-card";
 import { BiasAnalysisCard } from "@/components/analysis/bias-analysis-card";
 import { SentimentCard } from "@/components/analysis/sentiment-card";
-import { NewsletterBand } from "@/components/layout/newsletter-band";
 import { ArticleBody } from "@/components/news/article-body";
 import { ArticleHeader } from "@/components/news/article-header";
 import { ArticleHero } from "@/components/news/article-hero";
@@ -97,8 +96,6 @@ const NewsDetailsPage = async ({ params }: NewsDetailsPageProps) => {
           <SentimentCard analysis={article.analysis} />
         </aside>
       </div>
-
-      <NewsletterBand className="mt-10" />
     </div>
   );
 };

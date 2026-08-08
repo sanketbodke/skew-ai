@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Info } from "lucide-react";
 import posthog from "posthog-js";
 
 import { ArticleImage } from "@/components/news/article-image";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { BiasMeter } from "@/components/ui/bias-meter";
 import { formatConfidence, formatPublishedDate, titleCase } from "@/lib/format";
@@ -31,6 +31,14 @@ const BIAS_TONES: Record<BiasLabel, BadgeTone> = {
 // then a third of the 1280px container.
 const IMAGE_SIZES = "(min-width: 1024px) 400px, (min-width: 640px) 50vw, 100vw";
 
+/**
+ * The card-level version of the §19 disclaimer. Shorter than the one stored on
+ * the analysis, which the details page renders in full — a tooltip that runs to
+ * three lines is a tooltip nobody reads.
+ */
+const AI_ESTIMATE_NOTE =
+  "The sentiment and political framing figures on this card are AI-estimated from the article’s own text. They can be wrong.";
+
 export function NewsCard({ article, priority = false, className }: NewsCardProps) {
   const { analysis, source } = article;
 
@@ -49,14 +57,12 @@ export function NewsCard({ article, priority = false, className }: NewsCardProps
           sizes={IMAGE_SIZES}
           priority={priority}
         />
-        {/* Framing is AI-estimated, not objective — the badge marks that. */}
-        <span
-          className="absolute right-2.5 top-2.5 rounded-full bg-background/90 p-1 text-foreground shadow-sm"
-          title="Framing is AI-estimated"
-        >
-          <Info className="size-3.5" aria-hidden />
-          <span className="sr-only">Framing is AI-estimated</span>
-        </span>
+        {/* Framing is AI-estimated, not objective — the badge says so, in a
+            tooltip a reader can actually open (§19: shown as AI-estimated). */}
+        <InfoTooltip
+          label={AI_ESTIMATE_NOTE}
+          className="absolute right-2.5 top-2.5"
+        />
       </div>
 
       <div className="flex flex-1 flex-col gap-3 p-4">

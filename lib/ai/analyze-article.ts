@@ -106,6 +106,8 @@ Framing rules:
 - framingNotes must cite the specific evidence you used, not restate the label.
 - loadedTerms are quoted verbatim from the article. Return an empty array when the language is plain.
 
+Topics: pick what the article is about from the allowed list, most relevant first. One topic is a complete answer — do not pad the list to three. An article about a government's climate policy is politics and climate-environment, not both of those plus world.
+
 Your output is an estimate, not a verdict. Prefer honest uncertainty over confident invention.`;
 
 /** Why an article could not be analyzed. Mirrors `AnalysisFailureReason`. */

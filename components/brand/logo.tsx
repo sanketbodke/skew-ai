@@ -3,7 +3,13 @@ import { cn } from "@/lib/utils";
 export interface LogoProps {
   /** Show "Balanced news coverage, powered by AI." beneath the mark. */
   withTagline?: boolean;
-  /** Inverts the mark for use on the dark footer. */
+  /**
+   * Draws the mark for the dark bands (the footer, the utility bar).
+   *
+   * Uses `band-foreground`, not `background`. Those bands are dark in *both*
+   * themes, so a mark painted in `background` would turn dark-on-dark the moment
+   * the dark theme flipped that token.
+   */
   inverted?: boolean;
   /** `lg` is the brand-sheet lockup; `sm` fits the header and footer bands. */
   size?: "sm" | "lg";
@@ -41,7 +47,7 @@ export function Logo({
           className={cn(
             "font-bold tracking-tight lowercase",
             sizes.word,
-            inverted ? "text-background" : "text-foreground",
+            inverted ? "text-band-foreground" : "text-foreground",
           )}
         >
           skew
@@ -50,7 +56,7 @@ export function Logo({
           className={cn(
             sizes.sub,
             sizes.subOffset,
-            inverted ? "text-background" : "text-foreground",
+            inverted ? "text-band-foreground" : "text-foreground",
           )}
         >
           News
@@ -61,7 +67,7 @@ export function Logo({
           className={cn(
             "max-w-[16rem] text-body-md",
             align === "center" ? "text-center" : "text-left",
-            inverted ? "text-background/70" : "text-muted-foreground",
+            inverted ? "text-band-foreground/70" : "text-muted-foreground",
           )}
         >
           Balanced news coverage, powered by AI.

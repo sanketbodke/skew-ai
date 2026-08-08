@@ -16,7 +16,11 @@
  *
  * Names follow the shadcn/ui convention (background / foreground /
  * muted-foreground / border) so shadcn components added later inherit the
- * brand without remapping. Light theme only — see prompts/design-system.md.
+ * brand without remapping.
+ *
+ * This block is the light theme; the `.dark` block below redefines the same
+ * names. Because every component styles itself with these tokens and never with
+ * raw hex or `dark:` utilities, that one override themes the whole site.
  */
 @theme {
   --color-background: #ffffff;
@@ -24,12 +28,19 @@
   --color-muted-foreground: #6b7280;
   --color-surface: #f6f6f6;
   --color-surface-strong: #f0f0f0;
-  /* Dark band behind the site footer. The reference draws it lighter than the
-     near-black utility bar, which uses --color-foreground. */
-  --color-surface-dark: #1f1f22;
   --color-border: #e5e7eb;
   --color-divider: #e5e7eb;
   --color-accent: #1d4ed8;
+
+  /* The two dark bands that bracket the page: the utility bar (--color-band)
+     and the footer (--color-band-soft), which the reference draws lighter.
+     They are dark in BOTH themes, which is exactly why they need their own
+     foreground token — the utility bar used to be `bg-foreground
+     text-background` and the footer `bg-surface-dark text-background`, and both
+     of those pairs invert to dark-on-dark the moment the tokens above flip. */
+  --color-band: #0d0d0f;
+  --color-band-soft: #1f1f22;
+  --color-band-foreground: #ffffff;
 
   --color-bias-left: #b42318;
   --color-bias-center: #e5e7eb;
@@ -73,6 +84,109 @@
    next/font has set it on <html>. */
 @theme inline {
   --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+}
+
+/*
+ * The dark theme.
+ *
+ * Applied two ways, and which one wins is the whole design:
+ *
+ *   * No class on <html> — the "Auto" preference, and the default for a first
+ *     visit — follows the OS through `prefers-color-scheme`. Pure CSS, correct on
+ *     the very first paint, no JavaScript involved.
+ *   * `.dark` or `.light` on <html> is an explicit choice and overrides the OS.
+ *     The server puts it there from the `skew-theme` cookie (see app/layout.tsx),
+ *     so that is also correct on the first paint.
+ *
+ * Between them there is no case left where the page has to paint one theme and
+ * then correct itself, which is why this file replaced the blocking inline
+ * `<script>` that used to apply the class before hydration. React 19 warns about
+ * a `<script>` rendered inside a component — rightly, since it never executes on
+ * a client render — and the warning was pointing at a script that did not need
+ * to exist.
+ *
+ * The hex values live once, in `--dark-*` below; the two blocks that follow only
+ * map them onto the theme tokens. A drifting *mapping* is a visibly missing line;
+ * a drifting hex would be silent.
+ *
+ * Unlayered on purpose. Tailwind emits `@theme` into `@layer theme`, and
+ * unlayered rules beat layered ones regardless of specificity, so these reliably
+ * win over the `:root` values above.
+ *
+ * The light palette puts cards (--color-background, white) *above* the page
+ * (--color-surface, grey). Dark keeps that relationship rather than mirroring
+ * the hex values: the page is the darker of the two and cards sit on top of it.
+ */
+:root {
+  --dark-background: #16161a;
+  --dark-foreground: #f2f2f4;
+  --dark-muted-foreground: #a1a1aa;
+  --dark-surface: #0b0b0e;
+  --dark-surface-strong: #232329;
+  --dark-border: #2b2b33;
+  /* #1d4ed8 fails contrast on a near-black background; this is the same hue
+     lifted until link text is readable. */
+  --dark-accent: #7aa2f7;
+
+  --dark-band: #060608;
+  --dark-band-soft: #16161a;
+  --dark-band-foreground: #f2f2f4;
+
+  /* Same three roles, lightened for a dark ground. The bias meter draws these
+     as fills, so they also have to stay distinguishable from each other. */
+  --dark-bias-left: #f97066;
+  --dark-bias-center: #3f3f46;
+  --dark-bias-right: #84adff;
+
+  /* Tells the browser which palette to render form controls, scrollbars, and the
+     canvas behind the page in. */
+  color-scheme: light;
+}
+
+/* "Auto": follow the OS, unless the reader has explicitly chosen Light. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+
+    --color-background: var(--dark-background);
+    --color-foreground: var(--dark-foreground);
+    --color-muted-foreground: var(--dark-muted-foreground);
+    --color-surface: var(--dark-surface);
+    --color-surface-strong: var(--dark-surface-strong);
+    --color-border: var(--dark-border);
+    --color-divider: var(--dark-border);
+    --color-accent: var(--dark-accent);
+
+    --color-band: var(--dark-band);
+    --color-band-soft: var(--dark-band-soft);
+    --color-band-foreground: var(--dark-band-foreground);
+
+    --color-bias-left: var(--dark-bias-left);
+    --color-bias-center: var(--dark-bias-center);
+    --color-bias-right: var(--dark-bias-right);
+  }
+}
+
+/* An explicit Dark choice, whatever the OS says. */
+.dark {
+  color-scheme: dark;
+
+  --color-background: var(--dark-background);
+  --color-foreground: var(--dark-foreground);
+  --color-muted-foreground: var(--dark-muted-foreground);
+  --color-surface: var(--dark-surface);
+  --color-surface-strong: var(--dark-surface-strong);
+  --color-border: var(--dark-border);
+  --color-divider: var(--dark-border);
+  --color-accent: var(--dark-accent);
+
+  --color-band: var(--dark-band);
+  --color-band-soft: var(--dark-band-soft);
+  --color-band-foreground: var(--dark-band-foreground);
+
+  --color-bias-left: var(--dark-bias-left);
+  --color-bias-center: var(--dark-bias-center);
+  --color-bias-right: var(--dark-bias-right);
 }
 
 /* GRID SYSTEM: 1280px container, 24px page margin. The 12-column/24px-gutter

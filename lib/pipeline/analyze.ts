@@ -1,6 +1,7 @@
 import "server-only";
 
 import { analyzeArticle, ANALYSIS_MODEL } from "@/lib/ai/analyze-article";
+import { classifyTopics } from "@/lib/ai/classify-topics";
 import { embedArticle, EMBEDDING_MODEL } from "@/lib/ai/embed-article";
 import { ANALYSIS_DISCLAIMER } from "@/lib/ai/schema";
 import type {
@@ -11,11 +12,14 @@ import type {
 } from "@/lib/pipeline/types";
 import {
   countAnalysesMissingEmbedding,
+  countAnalysesMissingTopics,
   countPendingArticles,
   getAnalysesMissingEmbedding,
+  getAnalysesMissingTopics,
   getPendingArticles,
   saveAnalysis,
   saveEmbedding,
+  saveTopics,
   type PendingArticle,
 } from "@/lib/supabase/queries/articles";
 import { createLog } from "@/lib/supabase/queries/logs";
@@ -30,19 +34,22 @@ import { createLog } from "@/lib/supabase/queries/logs";
  * `lib/ai/embed-article.ts` own the models, `lib/supabase/queries/articles.ts`
  * owns the SQL.
  *
- * A run has two phases:
+ * A run has three phases:
  *
- *   1. **Analysis** — the §19 loop over pending articles, which now also embeds
- *      each one so a fresh article is complete in a single pass.
+ *   1. **Analysis** — the §19 loop over pending articles, which also embeds and
+ *      topic-tags each one so a fresh article is complete in a single pass.
  *   2. **Embedding backfill** — §20's repair pass over analyses that have no
  *      vector yet.
+ *   3. **Topic backfill** — the same repair pass for analyses written before the
+ *      topic vocabulary existed.
  *
- * Phase 2 is not optional garnish. §20 claims those rows "will automatically be
- * picked up" by the §19 LEFT JOIN pending check, and they will not: that check
- * matches articles with *no* analysis row, so an analysis row with a null
- * embedding is excluded by definition. Every article analyzed before pgvector
- * landed needs this pass, and so does any article whose embedding call just
- * failed in phase 1.
+ * Neither backfill is optional garnish. §20 claims rows with a null embedding
+ * "will automatically be picked up" by the §19 LEFT JOIN pending check, and they
+ * will not: that check matches articles with *no* analysis row, so an analysis
+ * row with a null embedding — or an empty `topics` array — is excluded by
+ * definition. Every article analyzed before pgvector landed needs phase 2, every
+ * article analyzed before topics landed needs phase 3, and so does anything whose
+ * call just failed in phase 1.
  *
  * Logging follows §19 rules 7-9: neat console progress during the run, per-batch
  * counts, and a final summary object. Unlike the scrape pipeline's `RunLogger`,
@@ -175,6 +182,7 @@ async function analyzeOne(
       confidence: analysis.confidence,
       framing_notes: analysis.framingNotes,
       loaded_terms: analysis.loadedTerms,
+      topics: analysis.topics,
       disclaimer: ANALYSIS_DISCLAIMER,
       model: ANALYSIS_MODEL,
     },
@@ -285,6 +293,91 @@ async function backfillEmbeddings(
     if (batchSaved === 0) {
       console.warn(
         "[analyze] backfill-stalled — no embedding in this batch was saved; stopping early",
+      );
+      break;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * The topic backfill — phase 3 of a run.
+ *
+ * Structurally identical to `backfillEmbeddings`, and here for the same reason:
+ * every analysis written before the topic vocabulary existed has `topics = '{}'`,
+ * and §19's pending check matches articles with *no* analysis row, so it will
+ * never revisit them. Without this pass the topic rail would filter the whole
+ * back catalogue down to nothing.
+ *
+ * Uses `classifyTopics`, not a full re-analysis: the question missing from those
+ * rows is "what is this about", and asking the other one again would spend ~1200
+ * output tokens to overwrite a good analysis with a differently-worded one.
+ *
+ * A failure here is the mildest in the pipeline — the article keeps its analysis
+ * and stays on the site, it is just missing from the filtered views — so nothing
+ * in here touches `analyzed_at` or flips the run status.
+ *
+ * Same stalled-batch guard as phase 2: a batch where nothing was written means
+ * the next query returns the same rows, and the loop would spin forever.
+ */
+async function backfillTopics(
+  batchSize: number,
+  failureReasons: Partial<Record<AnalysisFailureReason, number>>,
+): Promise<BackfillResult> {
+  const result: BackfillResult = { backfilled: 0, failed: 0, batches: 0 };
+
+  for (;;) {
+    const batch = await getAnalysesMissingTopics({ limit: batchSize });
+
+    if (batch.length === 0) {
+      break;
+    }
+
+    result.batches += 1;
+    let batchSaved = 0;
+
+    for (const row of batch) {
+      const classified = await classifyTopics({
+        id: row.articleId,
+        title: row.title,
+        rawText: row.rawText,
+      });
+
+      if (!classified.ok) {
+        result.failed += 1;
+        tally(failureReasons, "topics-failed");
+        console.warn(
+          `[analyze] topics-failed — ${short(row.title)}: ${classified.message}`,
+        );
+        continue;
+      }
+
+      const saved = await saveTopics(row.articleId, classified.topics);
+
+      if (saved.status !== "saved") {
+        result.failed += 1;
+        tally(failureReasons, "topics-update-failed");
+        console.warn(
+          `[analyze] topics-write-failed — ${short(row.title)}: ${saved.message}`,
+        );
+        continue;
+      }
+
+      result.backfilled += 1;
+      batchSaved += 1;
+      console.info(
+        `[analyze] article-classified — ${short(row.title)}: ${classified.topics.join(", ")}`,
+      );
+    }
+
+    console.info(
+      `[analyze] topics-batch-complete — batch ${result.batches}: ${batchSaved} classified, ${batch.length - batchSaved} failed`,
+    );
+
+    if (batchSaved === 0) {
+      console.warn(
+        "[analyze] topics-backfill-stalled — no topics in this batch were saved; stopping early",
       );
       break;
     }
@@ -416,8 +509,23 @@ export async function runAnalysis(
     );
   }
 
-  // Read after both phases, so this is what is actually left, not an estimate.
-  const embeddingsPending = await countAnalysesMissingEmbedding();
+  // Phase 3 — the topic backfill. Skipped for a targeted run for the same reason
+  // phase 2 is: `articleIds` means "analyze exactly these".
+  let topicsBackfill: BackfillResult = { backfilled: 0, failed: 0, batches: 0 };
+
+  if (articleIds === undefined) {
+    console.info("[analyze] topics-backfill-started — classifying analyses with no topics");
+    topicsBackfill = await backfillTopics(batchSize, failureReasons);
+    console.info(
+      `[analyze] topics-backfill-complete — ${topicsBackfill.backfilled} classified, ${topicsBackfill.failed} failed across ${topicsBackfill.batches} batch(es)`,
+    );
+  }
+
+  // Read after every phase, so these are what is actually left, not estimates.
+  const [embeddingsPending, topicsPending] = await Promise.all([
+    countAnalysesMissingEmbedding(),
+    countAnalysesMissingTopics(),
+  ]);
 
   const summary: AnalysisSummary = {
     // A run where there was work and every article failed is a failed run; a
@@ -433,6 +541,8 @@ export async function runAnalysis(
     embedded,
     backfilled: backfill.backfilled,
     embeddingsPending,
+    topicsBackfilled: topicsBackfill.backfilled,
+    topicsPending,
     durationMs: Date.now() - startedAt,
     failureReasons,
     articles,
@@ -446,7 +556,7 @@ export async function runAnalysis(
     level: summary.status === "failed" ? "error" : "info",
     stage: "analyze",
     event: "analyze.summary",
-    message: `${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed across ${summary.batches} batch(es); ${summary.backfilled} embedding(s) backfilled, ${summary.embeddingsPending} still pending — ${summary.durationMs}ms`,
+    message: `${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed across ${summary.batches} batch(es); ${summary.backfilled} embedding(s) backfilled, ${summary.embeddingsPending} still pending; ${summary.topicsBackfilled} analysis/analyses classified, ${summary.topicsPending} still untagged — ${summary.durationMs}ms`,
     context: JSON.parse(JSON.stringify(summary)),
   });
 

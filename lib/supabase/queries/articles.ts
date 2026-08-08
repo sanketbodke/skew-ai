@@ -1,9 +1,9 @@
 import {
   toArticleDetail,
-  toHomeArticle,
+  toHomeArticleFromRpc,
   toRelatedArticle,
   type ArticleDetailRow,
-  type HomeArticleRow,
+  type HomeArticleRpcRow,
 } from "@/lib/supabase/mappers";
 import { createServiceClient } from "@/lib/supabase/server";
 import type {
@@ -11,6 +11,7 @@ import type {
   ArticleInsert,
 } from "@/lib/supabase/types";
 import type { ArticleDetail, HomeArticle } from "@/lib/news/types";
+import type { TopicSlug } from "@/lib/news/topics";
 
 /**
  * Article reads for the news surfaces — the data access layer the pages call.
@@ -26,33 +27,6 @@ export const HOME_ARTICLE_LIMIT = 12;
 
 /** AGENTS.md §20 fixes the related-articles cap at 5. */
 export const RELATED_ARTICLE_LIMIT = 5;
-
-/**
- * `!inner` on `article_analyses` is what keeps unanalyzed articles off the site:
- * a row only appears once its analysis exists. That is stricter than testing
- * `analyzed_at` alone, which AGENTS.md §19 warns can be set while the analysis
- * row is absent.
- *
- * Note the join is expressed as an embed, never as `.eq('article_analyses.x', …)`
- * — supabase-js generates broken SQL for foreign-column filters (§21).
- */
-const HOME_SELECT = `
-  id,
-  title,
-  url,
-  image_url,
-  published_at,
-  sources!inner ( id, name ),
-  article_analyses!inner (
-    sentiment_score,
-    sentiment_label,
-    bias_label,
-    left_percentage,
-    center_percentage,
-    right_percentage,
-    confidence
-  )
-` as const;
 
 const DETAIL_SELECT = `
   id,
@@ -82,27 +56,41 @@ const DETAIL_SELECT = `
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export interface HomeArticleOptions {
+  /** A slug from `lib/news/topics.ts`. Omitted or null means the full feed. */
+  topic?: TopicSlug | null;
+  limit?: number;
+}
+
 /**
- * Reads the analyzed articles the home page renders, newest first.
+ * Reads the analyzed articles the home page renders, newest first, optionally
+ * filtered to one topic.
+ *
+ * Goes through the `list_home_articles` RPC rather than a PostgREST select.
+ * The topic filter is on `article_analyses.topics` while the ordering and the
+ * `analyzed_at` gate are on `articles`, so whichever table the query starts from,
+ * one of the three conditions lands on a joined table — and AGENTS.md §21 rules
+ * that out, because supabase-js generates broken SQL for foreign-column filters.
+ * Expressing all three in SQL is the only way to get them right at once.
+ *
+ * The unfiltered feed uses the same function with a null topic, so there is one
+ * code path to keep correct instead of two that can drift.
  */
 export async function getHomeArticles(
-  limit: number = HOME_ARTICLE_LIMIT,
+  options: HomeArticleOptions = {},
 ): Promise<HomeArticle[]> {
+  const { topic = null, limit = HOME_ARTICLE_LIMIT } = options;
+
   const { data, error } = await createServiceClient()
-    .from("articles")
-    .select(HOME_SELECT)
-    .not("analyzed_at", "is", null)
-    .order("published_at", { ascending: false })
-    .limit(limit)
-    // Hand-written types carry no relationship metadata, so the embed shape is
-    // declared rather than inferred.
-    .overrideTypes<HomeArticleRow[], { merge: false }>();
+    .rpc("list_home_articles", { p_topic: topic, p_limit: limit })
+    // Hand-written types, so the row shape is declared rather than inferred.
+    .overrideTypes<HomeArticleRpcRow[], { merge: false }>();
 
   if (error) {
     throw new Error(`getHomeArticles failed: ${error.message}`);
   }
 
-  return (data ?? []).map(toHomeArticle);
+  return (data ?? []).map(toHomeArticleFromRpc);
 }
 
 /**
@@ -739,6 +727,128 @@ export async function saveEmbedding(
 
   if (analyzedAtError) {
     return { status: "analyzed-at-failed", message: analyzedAtError.message };
+  }
+
+  return { status: "saved" };
+}
+
+/** An analysis with no topics yet, and the text needed to classify it. */
+export interface AnalysisMissingTopics {
+  articleId: string;
+  title: string;
+  rawText: string;
+}
+
+/**
+ * Finds analyses that have no topics yet.
+ *
+ * The same structural trap as `getAnalysesMissingEmbedding`, one column over:
+ * §19's pending check matches articles with **no** `article_analyses` row, so a
+ * row that exists with an empty `topics` array is excluded by construction.
+ * Without this query, every article analyzed before the topic vocabulary landed
+ * would stay untagged forever and the topic rail would filter to nothing.
+ *
+ * `.containedBy("topics", [])` rather than a test for null or a length check.
+ * The column is `not null default '{}'`, so there is no null to find, and
+ * PostgREST cannot express `array_length(...) = 0`. Containment does it exactly:
+ * `topics <@ '{}'` is true only for the empty array.
+ *
+ * The filter is on `article_analyses`' own column, never a foreign one (§21).
+ */
+export async function getAnalysesMissingTopics(
+  options: { limit?: number } = {},
+): Promise<AnalysisMissingTopics[]> {
+  let query = createServiceClient()
+    .from("article_analyses")
+    .select("article_id, articles!inner ( title, raw_text )")
+    .containedBy("topics", []);
+
+  if (options.limit !== undefined) {
+    query = query.limit(options.limit);
+  }
+
+  const { data, error } = await query.overrideTypes<
+    {
+      article_id: string;
+      articles:
+        | { title: string; raw_text: string }
+        | { title: string; raw_text: string }[]
+        | null;
+    }[],
+    { merge: false }
+  >();
+
+  if (error) {
+    throw new Error(`getAnalysesMissingTopics failed: ${error.message}`);
+  }
+
+  const rows: AnalysisMissingTopics[] = [];
+
+  for (const row of data ?? []) {
+    const article = Array.isArray(row.articles) ? row.articles[0] : row.articles;
+
+    // `!inner` guarantees the join; a miss means the select shape changed. Skip
+    // rather than throw — one odd row should not stop a backfill.
+    if (!article) {
+      continue;
+    }
+
+    rows.push({
+      articleId: row.article_id,
+      title: article.title,
+      rawText: article.raw_text,
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * Counts analyses still waiting for topics, using the same rule as
+ * `getAnalysesMissingTopics`.
+ *
+ * A `head: true` count for the same reason `countAnalysesMissingEmbedding` is
+ * one: counting through the other function would drag every untagged article's
+ * full body over the wire to produce an integer.
+ */
+export async function countAnalysesMissingTopics(): Promise<number> {
+  const { count, error } = await createServiceClient()
+    .from("article_analyses")
+    .select("id", { count: "exact", head: true })
+    .containedBy("topics", []);
+
+  if (error) {
+    throw new Error(`countAnalysesMissingTopics failed: ${error.message}`);
+  }
+
+  return count ?? 0;
+}
+
+export type SaveTopicsResult =
+  | { status: "saved" }
+  | { status: "update-failed"; message: string };
+
+/**
+ * Backfills one analysis's topics.
+ *
+ * Unlike `saveEmbedding`, this does not touch `analyzed_at`. Topics decide which
+ * chip an article appears under, not whether it is fit to publish — an article
+ * with no topics is a complete, readable article that is simply absent from the
+ * filtered views. Withholding it from the site over a missing tag would be the
+ * worse trade, and restamping an old article as analyzed today would lie to the
+ * details page.
+ */
+export async function saveTopics(
+  articleId: string,
+  topics: string[],
+): Promise<SaveTopicsResult> {
+  const { error } = await createServiceClient()
+    .from("article_analyses")
+    .update({ topics })
+    .eq("article_id", articleId);
+
+  if (error) {
+    return { status: "update-failed", message: error.message };
   }
 
   return { status: "saved" };

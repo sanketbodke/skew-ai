@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { Bookmark, Clock, Info } from "lucide-react";
+import { Bookmark, Clock } from "lucide-react";
 
 import { ArticleImage } from "@/components/news/article-image";
 import { BiasMeter, type BiasBreakdown } from "@/components/ui/bias-meter";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { cn } from "@/lib/utils";
 
 export interface ArticleCardProps {
@@ -47,14 +48,11 @@ export function ArticleCard({
           title={title}
           sizes="(min-width: 640px) 10rem, 100vw"
         />
-        {/* Framing is AI-estimated, not objective — the badge marks that. */}
-        <span
-          className="absolute right-2 top-2 rounded-full bg-background/90 p-1 text-muted-foreground shadow-sm"
-          title="Framing is AI-estimated"
-        >
-          <Info className="size-3.5" aria-hidden />
-          <span className="sr-only">Framing is AI-estimated</span>
-        </span>
+        {/* Framing is AI-estimated, not objective — see NewsCard. */}
+        <InfoTooltip
+          label="These figures are AI-estimated from the article’s own text. They can be wrong."
+          className="absolute right-2 top-2"
+        />
       </div>
 
       <div className="flex min-w-0 flex-col gap-2">

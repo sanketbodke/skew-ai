@@ -190,7 +190,15 @@ export type AnalysisFailureReason =
    */
   | "embedding-failed"
   /** The embedding was generated but could not be written. */
-  | "embedding-update-failed";
+  | "embedding-update-failed"
+  /**
+   * The topic-classification call failed during the backfill pass. Not fatal to
+   * anything: the analysis is untouched and the article stays on the site, it is
+   * just absent from the topic-filtered views until the next run retries it.
+   */
+  | "topics-failed"
+  /** Topics were classified but could not be written. */
+  | "topics-update-failed";
 
 /**
  * One article's outcome.
@@ -230,6 +238,10 @@ export interface AnalysisSummary {
   backfilled: number;
   /** Analyses still without a vector when the run ended. */
   embeddingsPending: number;
+  /** Pre-existing analyses that gained topics in phase 3. */
+  topicsBackfilled: number;
+  /** Analyses still without topics when the run ended. */
+  topicsPending: number;
   durationMs: number;
   /** Only non-zero reasons appear, so an empty object means a clean run. */
   failureReasons: Partial<Record<AnalysisFailureReason, number>>;

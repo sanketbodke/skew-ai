@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  MAX_TOPICS_PER_ARTICLE,
+  TOPIC_SLUGS,
+  type TopicSlug,
+} from "@/lib/news/topics";
+
 /**
  * The contract for one article analysis (AGENTS.md §19).
  *
@@ -93,6 +99,18 @@ export const AnalysisOutputSchema = z.object({
       "Emotionally or politically loaded words and phrases quoted verbatim " +
         "from the article. Empty if the language is plain throughout.",
     ),
+  // A closed enum, not free text — see `lib/news/topics.ts` for why. The `.min(1)`
+  // is safe in a way the loadedTerms one would not be: every article is about
+  // something, and `world` is always an honest fallback.
+  topics: z
+    .array(z.enum(TOPIC_SLUGS))
+    .min(1)
+    .max(MAX_TOPICS_PER_ARTICLE)
+    .describe(
+      `What the article is about. Choose 1 to ${MAX_TOPICS_PER_ARTICLE} from ` +
+        "the allowed list, most relevant first. Choose only what the article is " +
+        "actually about — do not pad the list to three.",
+    ),
 });
 
 export type AnalysisOutput = z.infer<typeof AnalysisOutputSchema>;
@@ -136,6 +154,7 @@ export interface NormalisedAnalysis {
   confidence: number;
   framingNotes: string;
   loadedTerms: string[];
+  topics: TopicSlug[];
 }
 
 export type NormaliseResult =
@@ -181,6 +200,19 @@ function reconcileToHundred(
   }
 
   return result;
+}
+
+/**
+ * Dedupes topics and enforces the cap, preserving the model's ordering (it is
+ * asked for most-relevant-first).
+ *
+ * Exported because the backfill classifier in `lib/ai/classify-topics.ts` needs
+ * the same treatment, and two copies of this rule would eventually disagree.
+ * The schema already guarantees the slugs are in the vocabulary, so there is
+ * nothing to reject here — only tidying.
+ */
+export function normaliseTopics(topics: readonly TopicSlug[]): TopicSlug[] {
+  return [...new Set(topics)].slice(0, MAX_TOPICS_PER_ARTICLE);
 }
 
 /**
@@ -248,6 +280,7 @@ export function normaliseAnalysis(output: AnalysisOutput): NormaliseResult {
       confidence: round(clamp(output.confidence, 0, 1), 3),
       framingNotes,
       loadedTerms,
+      topics: normaliseTopics(output.topics),
     },
   };
 }

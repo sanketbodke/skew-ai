@@ -125,6 +125,12 @@ export interface Database {
           model: string;
           created_at: string;
           /**
+           * Topic slugs from `lib/news/topics.ts`, capped at 3. Empty on every
+           * analysis written before the column existed; that emptiness is what
+           * the pipeline's topic backfill pass looks for.
+           */
+          topics: string[];
+          /**
            * `vector(1536)` (AGENTS.md §20). Typed `string` because PostgREST
            * returns a vector in its text form — `"[0.1,0.2,…]"` — not as a JSON
            * array. Writes accept either, hence the wider Insert/Update types.
@@ -149,6 +155,7 @@ export interface Database {
           disclaimer: string;
           model: string;
           created_at?: string;
+          topics?: string[];
           /** A plain `number[]` is accepted on the way in; see the Row comment. */
           embedding?: number[] | string | null;
         };
@@ -169,6 +176,7 @@ export interface Database {
           disclaimer?: string;
           model?: string;
           created_at?: string;
+          topics?: string[];
           /** A plain `number[]` is accepted on the way in; see the Row comment. */
           embedding?: number[] | string | null;
         };
@@ -275,6 +283,38 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      /**
+       * The home feed, optionally filtered to one topic. Defined in
+       * `supabase/schema.sql`.
+       *
+       * A function rather than a select because the topic filter is on a joined
+       * table's column, which AGENTS.md §21 rules out for supabase-js. Flat
+       * columns, mapped by `toHomeArticleFromRpc`.
+       *
+       * `p_topic` omitted or null means the unfiltered feed.
+       */
+      list_home_articles: {
+        Args: {
+          p_topic?: string | null;
+          p_limit?: number;
+        };
+        Returns: {
+          id: string;
+          title: string;
+          url: string;
+          image_url: string;
+          published_at: string;
+          source_id: string;
+          source_name: string;
+          sentiment_score: number;
+          sentiment_label: SentimentLabel;
+          bias_label: BiasLabel;
+          left_percentage: number;
+          center_percentage: number;
+          right_percentage: number;
+          confidence: number;
+        }[];
+      };
       /**
        * AGENTS.md §20's related-articles read, defined in `supabase/schema.sql`.
        *
