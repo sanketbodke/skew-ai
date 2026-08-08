@@ -1,6 +1,7 @@
 import {
   toArticleDetail,
   toHomeArticle,
+  toRelatedArticle,
   type ArticleDetailRow,
   type HomeArticleRow,
 } from "@/lib/supabase/mappers";
@@ -136,23 +137,135 @@ export async function getArticleDetailById(
 }
 
 /**
- * Reads the articles most similar to the one being read.
+ * Reads one article's embedding (AGENTS.md §20).
  *
- * Stubbed until pgvector lands (AGENTS.md §20). Similarity is cosine distance
- * (`<=>`) between `article_analyses.embedding` values, and that column does not
- * exist yet — so this returns nothing rather than substituting "recent articles"
- * and calling them related. `RelatedStories` renders `null` for an empty array,
- * which is exactly the "no embedding, no section" behaviour §20 specifies.
+ * Kept separate from `getArticleDetailById` on purpose. `ArticleDetail` is passed
+ * to components, so carrying the vector on it would serialise 1536 floats —
+ * roughly 30 KB — into the RSC payload of every details page for data no
+ * component renders. The details page runs this alongside the detail read in a
+ * `Promise.all`, so the separation costs no extra round trip.
  *
- * §20 changes this in place: the signature gains the current article's embedding
- * and the body becomes the ordered cosine-distance query, capped at
- * `RELATED_ARTICLE_LIMIT`.
+ * A null result is the §20 "no embedding, no section" signal: the caller skips
+ * the related query entirely rather than running it with a meaningless vector.
+ *
+ * **Returns `null` on failure instead of throwing**, like `getRelatedArticles`
+ * and unlike the rest of this module. Both functions serve one secondary section
+ * of the page, and neither should be able to turn a working article into an error
+ * page — which is exactly what happened before the pgvector migration was applied
+ * and this threw `column article_analyses.embedding does not exist`. A database
+ * that predates the migration degrades to "no Related Stories", which is the
+ * honest rendering of a site with no embeddings.
+ *
+ * The UUID guard is here for the same reason `getArticleDetailById` has one:
+ * passing a non-UUID straight to Postgres raises `22P02 invalid input syntax for
+ * type uuid`, which would render a 500 where the page wants a 404.
+ */
+export async function getArticleEmbedding(
+  articleId: string,
+): Promise<number[] | null> {
+  if (!UUID_PATTERN.test(articleId)) {
+    return null;
+  }
+
+  const { data, error } = await createServiceClient()
+    .from("article_analyses")
+    .select("embedding")
+    .eq("article_id", articleId)
+    .maybeSingle();
+
+  if (error) {
+    console.warn(
+      `[queries] embedding-read-failed — article ${articleId}: ${error.message}`,
+    );
+    return null;
+  }
+
+  return parseEmbedding(data?.embedding ?? null, articleId);
+}
+
+/**
+ * Turns a stored vector into numbers.
+ *
+ * PostgREST hands back a `vector` column in its text form — `"[0.1,0.2,…]"` —
+ * not as a JSON array, though a future client version returning a real array
+ * would also be correct. Both are accepted.
+ *
+ * Anything unusable degrades to `null` with a warning rather than throwing: a
+ * malformed vector should cost a reader the Related Stories section, not the
+ * article they came to read.
+ */
+function parseEmbedding(value: unknown, articleId: string): number[] | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  let parsed: unknown = value;
+
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      console.warn(
+        `[queries] embedding-unparseable — article ${articleId}: stored vector is not valid JSON`,
+      );
+      return null;
+    }
+  }
+
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length === 0 ||
+    !parsed.every((entry) => typeof entry === "number" && Number.isFinite(entry))
+  ) {
+    console.warn(
+      `[queries] embedding-unusable — article ${articleId}: stored vector is not an array of finite numbers`,
+    );
+    return null;
+  }
+
+  return parsed as number[];
+}
+
+/**
+ * Reads the articles most similar to the one being read (AGENTS.md §20).
+ *
+ * Similarity is cosine distance (`<=>`) between `article_analyses.embedding`
+ * values, ordered ascending and capped at `RELATED_ARTICLE_LIMIT`. That ordering
+ * has no supabase-js equivalent — PostgREST cannot express a distance operator —
+ * so the query lives in the `match_related_articles` function in
+ * `supabase/schema.sql` and is called here by RPC.
+ *
+ * **This one returns `[]` on failure instead of throwing**, unlike every other
+ * read in this module. Related Stories is a secondary section on a page that
+ * renders perfectly well without it; a missing function or a bad vector should
+ * not turn a working article into an error page. The failure is logged, not
+ * swallowed silently.
  */
 export async function getRelatedArticles(
   articleId: string,
+  embedding: number[],
 ): Promise<HomeArticle[]> {
-  void articleId;
-  return [];
+  if (!UUID_PATTERN.test(articleId) || embedding.length === 0) {
+    return [];
+  }
+
+  const { data, error } = await createServiceClient().rpc(
+    "match_related_articles",
+    {
+      p_article_id: articleId,
+      p_embedding: embedding,
+      p_limit: RELATED_ARTICLE_LIMIT,
+    },
+  );
+
+  if (error) {
+    console.warn(
+      `[queries] related-articles-failed — article ${articleId}: ${error.message}`,
+    );
+    return [];
+  }
+
+  return (data ?? []).map(toRelatedArticle);
 }
 
 /**
@@ -417,13 +530,20 @@ export async function insertArticle(
 
 export type SaveAnalysisResult =
   | { status: "saved" }
+  /**
+   * The analysis is stored but its embedding is not, so `analyzed_at` was left
+   * null (AGENTS.md §20). The article stays off the site until the pipeline's
+   * backfill pass fills the vector in — see `saveEmbedding`.
+   */
+  | { status: "saved-without-embedding" }
   /** Another run wrote the analysis first. `analyzed_at` is still reconciled. */
   | { status: "duplicate" }
   | { status: "insert-failed"; message: string }
   | { status: "update-failed"; message: string };
 
 /**
- * Writes one analysis and marks its article analyzed (AGENTS.md §19).
+ * Writes one analysis, its embedding, and marks the article analyzed
+ * (AGENTS.md §19 and §20).
  *
  * The order is the contract: **insert first, then set `analyzed_at`**. There is
  * no transaction across two supabase-js calls, so one of them can land alone,
@@ -436,6 +556,13 @@ export type SaveAnalysisResult =
  *   * The reverse order → an article marked analyzed with no analysis to show,
  *     which is exactly the broken state §19 warns about.
  *
+ * §20 extends that rule to the embedding: "Update `analyzed_at` only after both
+ * analysis and embedding are saved." A null `embedding` therefore writes the
+ * analysis and stops. The article is then invisible *and* not pending — it has
+ * an analysis row — so it would be stranded if nothing else looked for it. What
+ * looks for it is `getAnalysesMissingEmbedding`, and `saveEmbedding` is what sets
+ * `analyzed_at` once the vector lands. The two halves must stay in step.
+ *
  * Append-only, like `insertArticle`: no update or delete path for an analysis
  * that already exists. Expected database rejections come back as typed outcomes
  * rather than exceptions, so the run can count one bad article and continue.
@@ -443,11 +570,12 @@ export type SaveAnalysisResult =
 export async function saveAnalysis(
   articleId: string,
   row: ArticleAnalysisInsert,
+  embedding: number[] | null,
 ): Promise<SaveAnalysisResult> {
   const client = createServiceClient();
   const { error: insertError } = await client
     .from("article_analyses")
-    .insert(row);
+    .insert({ ...row, embedding });
 
   // `article_id` is unique, so a 23505 means a concurrent run got there first.
   // That is a benign race with a correct result already in the table, not a
@@ -456,6 +584,10 @@ export async function saveAnalysis(
 
   if (insertError && !duplicate) {
     return { status: "insert-failed", message: insertError.message };
+  }
+
+  if (!embedding) {
+    return { status: "saved-without-embedding" };
   }
 
   const { error: updateError } = await client
@@ -468,4 +600,146 @@ export async function saveAnalysis(
   }
 
   return { status: duplicate ? "duplicate" : "saved" };
+}
+
+/** An analysis still waiting for its vector, with the text needed to build one. */
+export interface AnalysisMissingEmbedding {
+  articleId: string;
+  title: string;
+  rawText: string;
+}
+
+/**
+ * Finds analyses that have no embedding yet (AGENTS.md §20).
+ *
+ * This exists because §20's claim that such rows "will automatically be picked up
+ * for embedding backfill" by the §19 pending-analysis check is not true: that
+ * check finds articles with **no** `article_analyses` row, so a row that exists
+ * with a null embedding is excluded by construction. Without this query, every
+ * article analyzed before pgvector landed would stay unembedded forever and
+ * Related Stories would never appear.
+ *
+ * Two kinds of row show up here, and both want the same repair:
+ *   * analyses written before §20 existed;
+ *   * analyses whose embedding call failed moments ago (see `saveAnalysis`).
+ *
+ * The filter is on `article_analyses`' own column, never
+ * `.eq('articles.embedding', …)` — supabase-js generates broken SQL for
+ * foreign-column filters (§21).
+ */
+export async function getAnalysesMissingEmbedding(
+  options: { limit?: number } = {},
+): Promise<AnalysisMissingEmbedding[]> {
+  let query = createServiceClient()
+    .from("article_analyses")
+    .select("article_id, articles!inner ( title, raw_text )")
+    .is("embedding", null);
+
+  if (options.limit !== undefined) {
+    query = query.limit(options.limit);
+  }
+
+  const { data, error } = await query.overrideTypes<
+    {
+      article_id: string;
+      articles:
+        | { title: string; raw_text: string }
+        | { title: string; raw_text: string }[]
+        | null;
+    }[],
+    { merge: false }
+  >();
+
+  if (error) {
+    throw new Error(`getAnalysesMissingEmbedding failed: ${error.message}`);
+  }
+
+  const rows: AnalysisMissingEmbedding[] = [];
+
+  for (const row of data ?? []) {
+    const article = Array.isArray(row.articles) ? row.articles[0] : row.articles;
+
+    // `!inner` guarantees the join; a miss means the select shape changed. Skip
+    // rather than throw — one odd row should not stop a backfill.
+    if (!article) {
+      continue;
+    }
+
+    rows.push({
+      articleId: row.article_id,
+      title: article.title,
+      rawText: article.raw_text,
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * Counts analyses still waiting for a vector, using the same rule as
+ * `getAnalysesMissingEmbedding`.
+ *
+ * A `head: true` count, not `getAnalysesMissingEmbedding(...).length`: that
+ * function selects `raw_text`, so counting through it would drag every
+ * unembedded article's full body over the wire to produce one integer.
+ */
+export async function countAnalysesMissingEmbedding(): Promise<number> {
+  const { count, error } = await createServiceClient()
+    .from("article_analyses")
+    .select("id", { count: "exact", head: true })
+    .is("embedding", null);
+
+  if (error) {
+    throw new Error(`countAnalysesMissingEmbedding failed: ${error.message}`);
+  }
+
+  return count ?? 0;
+}
+
+export type SaveEmbeddingResult =
+  | { status: "saved" }
+  | { status: "update-failed"; message: string }
+  | { status: "analyzed-at-failed"; message: string };
+
+/**
+ * Backfills one analysis's embedding and marks the article analyzed (§20).
+ *
+ * The `analyzed_at` write is not redundant with `saveAnalysis`: an article whose
+ * embedding failed the first time never got one, and this is the only path that
+ * releases it onto the site.
+ *
+ * It is scoped with `.is("analyzed_at", null)` so backfilling a vector onto an
+ * article analyzed weeks ago does not restamp it as analyzed today — the details
+ * page shows that timestamp to readers. Only genuinely unreleased articles are
+ * touched; for everyone else the update matches no rows, which is the intent.
+ *
+ * Same ordering rule as `saveAnalysis`: the vector lands before the flag, so a
+ * half-completed repair leaves the article hidden rather than visible and broken.
+ */
+export async function saveEmbedding(
+  articleId: string,
+  embedding: number[],
+): Promise<SaveEmbeddingResult> {
+  const client = createServiceClient();
+
+  const { error: updateError } = await client
+    .from("article_analyses")
+    .update({ embedding })
+    .eq("article_id", articleId);
+
+  if (updateError) {
+    return { status: "update-failed", message: updateError.message };
+  }
+
+  const { error: analyzedAtError } = await client
+    .from("articles")
+    .update({ analyzed_at: new Date().toISOString() })
+    .eq("id", articleId)
+    .is("analyzed_at", null);
+
+  if (analyzedAtError) {
+    return { status: "analyzed-at-failed", message: analyzedAtError.message };
+  }
+
+  return { status: "saved" };
 }

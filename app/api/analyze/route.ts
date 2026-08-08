@@ -11,7 +11,8 @@ import { MAX_ANALYSIS_BATCH_SIZE, runAnalysis } from "@/lib/pipeline/analyze";
  * dev-server terminal (§17) and reading the response body show the same run.
  */
 
-// The pipeline reaches Supabase and OpenAI through Node APIs, not the Edge runtime.
+// The pipeline reaches Supabase and the model providers through Node APIs, not
+// the Edge runtime.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // A full backfill is one model call per pending article. Note that Vercel's
@@ -108,12 +109,18 @@ export async function POST(request: Request): Promise<Response> {
 
     // Nothing pending is a successful no-op, not an error — it is the expected
     // result of running twice, and of every cron tick that finds no new work.
-    if (summary.pending === 0) {
+    //
+    // The §20 backfill is checked too: a run with nothing to analyze can still
+    // have embedded a stack of older analyses, and reporting that as "no work"
+    // would be wrong.
+    if (summary.pending === 0 && summary.backfilled === 0) {
       return Response.json(
         {
           ...summary,
           message:
-            "No articles are pending analysis. Run POST /api/scrape first, or check that `article_analyses` rows already exist.",
+            summary.embeddingsPending > 0
+              ? `No articles are pending analysis, but ${summary.embeddingsPending} analysis/analyses still have no embedding. Check the run logs for embedding failures.`
+              : "No articles are pending analysis. Run POST /api/scrape first, or check that `article_analyses` rows already exist.",
         },
         { status: 200 },
       );

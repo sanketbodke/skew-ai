@@ -27,9 +27,10 @@ import {
  * xAI hit the same wall (new team, no credits). Groq's free tier needs no
  * billing setup, which is why it is here.
  *
- * `OPENAI_API_KEY` is still required and is NOT replaced by this: §20 embeddings
- * need `text-embedding-3-small`, which Groq does not host. The two keys do
- * different jobs, and this swap covers analysis only.
+ * This swap covers analysis only. §20 embeddings are a separate call with a
+ * separate key — see `lib/ai/embed-article.ts`, which had to leave OpenAI for the
+ * same reason and landed on Google, since Groq hosts no embedding models at all.
+ * `OPENAI_API_KEY` is now read by nothing.
  */
 
 /**

@@ -6,12 +6,15 @@
 --
 -- Keep this file, `lib/supabase/types.ts`, and the AGENTS.md §7 field list in
 -- sync. Changing a column here means changing the type there in the same commit.
---
--- Deliberately NOT here yet:
---   * `article_analyses.embedding vector(1536)` and its IVFFlat index — added in
---     AGENTS.md §20, after pgvector is enabled under Database → Extensions.
 
 create extension if not exists pgcrypto;  -- gen_random_uuid()
+
+-- AGENTS.md §20. Supabase installs pgvector into the `extensions` schema, which
+-- is why every reference below is written `extensions.vector` rather than bare
+-- `vector` — the RPC at the bottom pins an empty search_path and would not
+-- resolve an unqualified type. If this errors, check where it actually landed:
+--   select extnamespace::regnamespace from pg_extension where extname = 'vector';
+create extension if not exists vector with schema extensions;
 
 
 -- ---------------------------------------------------------------------------
@@ -80,6 +83,102 @@ create table if not exists public.article_analyses (
   constraint article_analyses_percentages_sum
     check (left_percentage + center_percentage + right_percentage = 100)
 );
+
+-- §20. Nullable on purpose: the analysis row is written first and the embedding
+-- can legitimately be absent for a moment (or fail), which is precisely what the
+-- pipeline's backfill pass looks for. `articles.analyzed_at` stays null until
+-- this column is filled, so a half-written analysis never reaches the site.
+alter table public.article_analyses
+  add column if not exists embedding extensions.vector(1536);
+
+-- §20's IVFFlat cosine index.
+--
+-- `lists = 10`, not the docs' stock 100, and `ivfflat.probes = 10` pinned on the
+-- function below. IVFFlat is approximate: it scans `probes` of `lists` cells, so
+-- a corpus of a few dozen articles spread over 100 cells would have most cells
+-- empty and a one-probe query would return a short, quietly wrong neighbour list.
+-- With probes = lists the search is exact, which is the right trade at this size.
+--
+-- As the corpus grows: raise `lists` toward rows/1000 (reindex to rebuild the
+-- cell centroids on the fuller data), then lower `probes` below `lists` so the
+-- index actually earns its keep. Recall drops as that gap widens.
+create index if not exists article_analyses_embedding_idx
+  on public.article_analyses
+  using ivfflat (embedding extensions.vector_cosine_ops)
+  with (lists = 10);
+
+
+-- ---------------------------------------------------------------------------
+-- match_related_articles — §20's related-articles read.
+--
+-- This exists as a function because PostgREST cannot express `order by
+-- embedding <=> $1`; there is no supabase-js equivalent of a distance operator,
+-- so the ordering has to live in SQL. The app calls it with `.rpc()`.
+--
+-- Returns flat columns rather than PostgREST's nested embed shape — a
+-- set-returning function cannot produce one — so `lib/supabase/mappers.ts` has a
+-- dedicated row type and mapper for this result.
+--
+-- SECURITY INVOKER with an empty search_path, matching `set_updated_at` below:
+-- a SECURITY DEFINER function would bypass RLS, and an unpinned search_path is
+-- flagged by the Supabase advisors. The empty path is why the tables are
+-- schema-qualified and the distance operator is spelled `operator(extensions.<=>)`
+-- — bare `<=>` would not resolve.
+-- ---------------------------------------------------------------------------
+create or replace function public.match_related_articles(
+  p_article_id uuid,
+  p_embedding extensions.vector(1536),
+  p_limit int default 5
+)
+returns table (
+  id uuid,
+  title text,
+  url text,
+  image_url text,
+  published_at timestamptz,
+  source_id uuid,
+  source_name text,
+  sentiment_score real,
+  sentiment_label text,
+  bias_label text,
+  left_percentage int,
+  center_percentage int,
+  right_percentage int,
+  confidence real,
+  similarity real
+)
+language sql
+stable
+security invoker
+set search_path = ''
+set ivfflat.probes = 10
+as $$
+  select
+    a.id,
+    a.title,
+    a.url,
+    a.image_url,
+    a.published_at,
+    s.id,
+    s.name,
+    an.sentiment_score,
+    an.sentiment_label,
+    an.bias_label,
+    an.left_percentage,
+    an.center_percentage,
+    an.right_percentage,
+    an.confidence,
+    (1 - (an.embedding operator(extensions.<=>) p_embedding))::real
+  from public.article_analyses an
+  join public.articles a on a.id = an.article_id
+  join public.sources s on s.id = a.source_id
+  where an.embedding is not null
+    -- Same rule as the home grid: nothing reaches the site before it is analyzed.
+    and a.analyzed_at is not null
+    and a.id <> p_article_id
+  order by an.embedding operator(extensions.<=>) p_embedding
+  limit p_limit;
+$$;
 
 
 -- ---------------------------------------------------------------------------
@@ -193,3 +292,13 @@ alter default privileges in schema public
   revoke all on tables from anon, authenticated;
 
 grant all on all tables in schema public to service_role;
+
+-- Functions need their own revoke. Postgres grants EXECUTE to PUBLIC on every
+-- new function, and `anon`/`authenticated` inherit from PUBLIC — so a function in
+-- `public` is a Data API RPC endpoint the moment it is created. SECURITY INVOKER
+-- means an anon caller would fail on the table grants above anyway; this is the
+-- second layer, the same two-layer posture the tables get.
+revoke all on function public.match_related_articles(uuid, extensions.vector, int)
+  from anon, authenticated;
+grant execute on function public.match_related_articles(uuid, extensions.vector, int)
+  to service_role;

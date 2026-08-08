@@ -65,6 +65,34 @@ export interface ArticleDetailRow {
 }
 
 /**
+ * A row from the `match_related_articles` RPC (AGENTS.md §20).
+ *
+ * Flat, not embedded: a set-returning function cannot produce PostgREST's nested
+ * shape, so the source and analysis columns arrive alongside the article's own
+ * rather than under `sources` / `article_analyses`. That is the only reason this
+ * needs its own type and mapper instead of reusing `HomeArticleRow` — the view
+ * model it produces is the same `HomeArticle` the cards already render.
+ */
+export interface RelatedArticleRow {
+  id: string;
+  title: string;
+  url: string;
+  image_url: string;
+  published_at: string;
+  source_id: string;
+  source_name: string;
+  sentiment_score: number;
+  sentiment_label: SentimentLabel;
+  bias_label: BiasLabel;
+  left_percentage: number;
+  center_percentage: number;
+  right_percentage: number;
+  confidence: number;
+  /** Cosine similarity, `1 - distance`. Used for ordering in SQL, not rendered. */
+  similarity: number;
+}
+
+/**
  * PostgREST returns `timestamptz` with a `+00:00` offset; the view models
  * document ISO-8601 UTC, which is what `lib/format.ts` and the components read.
  */
@@ -122,6 +150,32 @@ export function toHomeArticle(row: HomeArticleRow): HomeArticle {
     publishedAt: toIsoUtc(row.published_at),
     source: { id: source.id, name: source.name },
     analysis: toAnalysisSummary(analysis),
+  };
+}
+
+/**
+ * Maps one `match_related_articles` row to the same view model the home cards
+ * use, so `RelatedStoryCard` renders a related article and a home article
+ * identically. `similarity` is deliberately dropped: it ordered the query, and
+ * showing a cosine score to a reader would mean nothing.
+ */
+export function toRelatedArticle(row: RelatedArticleRow): HomeArticle {
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    imageUrl: row.image_url,
+    publishedAt: toIsoUtc(row.published_at),
+    source: { id: row.source_id, name: row.source_name },
+    analysis: toAnalysisSummary({
+      sentiment_score: row.sentiment_score,
+      sentiment_label: row.sentiment_label,
+      bias_label: row.bias_label,
+      left_percentage: row.left_percentage,
+      center_percentage: row.center_percentage,
+      right_percentage: row.right_percentage,
+      confidence: row.confidence,
+    }),
   };
 }
 

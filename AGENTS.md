@@ -654,7 +654,8 @@ Canonical list lives in `.env.example`. Only `NEXT_PUBLIC_*` values may reach br
 | `SUPABASE_SERVICE_ROLE_KEY`                                                   | Service-role DB access for writes and pipeline reads                                    | server only     |
 | `OXY_WSA_USERNAME` / `OXY_WSA_PASSWORD`                                       | Oxylabs Web Scraper API + Scheduler auth                                                | server only     |
 | `GROQ_API_KEY`                                                                | AI analysis (Groq free tier). Deviation from §6 — the OpenAI account has no quota        | server only     |
-| `OPENAI_API_KEY`                                                              | `text-embedding-3-small` for §20; not used by analysis                                  | server only     |
+| `GOOGLE_GENERATIVE_AI_API_KEY`                                                | §20 embeddings, `gemini-embedding-2` at 1536 dims (Google free tier). Deviation from §20 — the OpenAI account has no credits and Groq serves no embedding models | server only     |
+| `OPENAI_API_KEY`                                                              | Unused. Analysis runs on Groq, embeddings on Google; kept so restoring OpenAI is a provider swap | server only     |
 | `SKEW_ADMIN_SECRET`                                                         | Shared secret for `x-SKEW-admin-secret` on action routes (section 15)                 | server only     |
 | `ANALYSIS_BATCH_SIZE`                                                         | Optional; articles analyzed per batch (default 5)                                       | server only     |
 | `CRON_SECRET`                                                                 | Protects `GET /api/cron/pipeline`; injected by Vercel, not in `.env.local` (section 18) | server only     |

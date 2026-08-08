@@ -1,6 +1,7 @@
 import "server-only";
 
 import { analyzeArticle, ANALYSIS_MODEL } from "@/lib/ai/analyze-article";
+import { embedArticle, EMBEDDING_MODEL } from "@/lib/ai/embed-article";
 import { ANALYSIS_DISCLAIMER } from "@/lib/ai/schema";
 import type {
   AnalysisFailureReason,
@@ -9,21 +10,39 @@ import type {
   ArticleAnalysisResult,
 } from "@/lib/pipeline/types";
 import {
+  countAnalysesMissingEmbedding,
   countPendingArticles,
+  getAnalysesMissingEmbedding,
   getPendingArticles,
   saveAnalysis,
+  saveEmbedding,
   type PendingArticle,
 } from "@/lib/supabase/queries/articles";
 import { createLog } from "@/lib/supabase/queries/logs";
 
 /**
- * The AI analysis pipeline (AGENTS.md §19).
+ * The AI analysis pipeline (AGENTS.md §19 and §20).
  *
  * `runAnalysis` is the whole engine, and it is deliberately independent of how
  * it was triggered: §18's `/api/cron/pipeline` will call this exact function
  * after processing scheduled results, with no options at all. Nothing here knows
- * about HTTP, and nothing here builds a prompt — `lib/ai/analyze-article.ts`
- * owns the model, `lib/supabase/queries/articles.ts` owns the SQL.
+ * about HTTP, and nothing here builds a prompt — `lib/ai/analyze-article.ts` and
+ * `lib/ai/embed-article.ts` own the models, `lib/supabase/queries/articles.ts`
+ * owns the SQL.
+ *
+ * A run has two phases:
+ *
+ *   1. **Analysis** — the §19 loop over pending articles, which now also embeds
+ *      each one so a fresh article is complete in a single pass.
+ *   2. **Embedding backfill** — §20's repair pass over analyses that have no
+ *      vector yet.
+ *
+ * Phase 2 is not optional garnish. §20 claims those rows "will automatically be
+ * picked up" by the §19 LEFT JOIN pending check, and they will not: that check
+ * matches articles with *no* analysis row, so an analysis row with a null
+ * embedding is excluded by definition. Every article analyzed before pgvector
+ * landed needs this pass, and so does any article whose embedding call just
+ * failed in phase 1.
  *
  * Logging follows §19 rules 7-9: neat console progress during the run, per-batch
  * counts, and a final summary object. Unlike the scrape pipeline's `RunLogger`,
@@ -83,12 +102,21 @@ function short(title: string): string {
 }
 
 /**
- * Analyzes one article end to end: model call, then write.
+ * Analyzes one article end to end: both model calls, then one write.
+ *
+ * The analysis and the embedding run concurrently. They are different providers
+ * with separate rate limits, so serialising them would only add latency, and
+ * neither depends on the other's output.
+ *
+ * An embedding failure does **not** fail the article. The analysis is still
+ * written and stays correct; only `analyzed_at` is withheld, which keeps the
+ * article off the site until `backfillEmbeddings` supplies the vector. Losing a
+ * good analysis over a transient embedding error would be the worse trade.
  *
  * Never throws for anything the run should survive. The single exception is a
- * missing `OPENAI_API_KEY`, which `analyzeArticle` raises — that is a
- * configuration fault affecting every article, and failing 37 times in a row
- * would be worse than stopping.
+ * missing API key, which both model modules raise — a configuration fault
+ * affecting every article, where failing 37 times in a row is worse than
+ * stopping.
  */
 async function analyzeOne(
   article: PendingArticle,
@@ -104,13 +132,16 @@ async function analyzeOne(
     };
   }
 
-  const result = await analyzeArticle({
-    id: article.id,
-    title: article.title,
-    sourceName: article.sourceName,
-    publishedAt: article.publishedAt,
-    rawText: article.rawText,
-  });
+  const [result, embedded] = await Promise.all([
+    analyzeArticle({
+      id: article.id,
+      title: article.title,
+      sourceName: article.sourceName,
+      publishedAt: article.publishedAt,
+      rawText: article.rawText,
+    }),
+    embedArticle({ title: article.title, rawText: article.rawText }),
+  ]);
 
   if (!result.ok) {
     return {
@@ -129,26 +160,39 @@ async function analyzeOne(
 
   const { analysis } = result;
 
-  const saved = await saveAnalysis(article.id, {
-    article_id: article.id,
-    summary: analysis.summary,
-    sentiment_score: analysis.sentimentScore,
-    sentiment_label: analysis.sentimentLabel,
-    bias_score: analysis.biasScore,
-    bias_label: analysis.biasLabel,
-    left_percentage: analysis.leftPercentage,
-    center_percentage: analysis.centerPercentage,
-    right_percentage: analysis.rightPercentage,
-    confidence: analysis.confidence,
-    framing_notes: analysis.framingNotes,
-    loaded_terms: analysis.loadedTerms,
-    disclaimer: ANALYSIS_DISCLAIMER,
-    model: ANALYSIS_MODEL,
-  });
+  const saved = await saveAnalysis(
+    article.id,
+    {
+      article_id: article.id,
+      summary: analysis.summary,
+      sentiment_score: analysis.sentimentScore,
+      sentiment_label: analysis.sentimentLabel,
+      bias_score: analysis.biasScore,
+      bias_label: analysis.biasLabel,
+      left_percentage: analysis.leftPercentage,
+      center_percentage: analysis.centerPercentage,
+      right_percentage: analysis.rightPercentage,
+      confidence: analysis.confidence,
+      framing_notes: analysis.framingNotes,
+      loaded_terms: analysis.loadedTerms,
+      disclaimer: ANALYSIS_DISCLAIMER,
+      model: ANALYSIS_MODEL,
+    },
+    embedded.ok ? embedded.embedding : null,
+  );
 
   switch (saved.status) {
     case "saved":
       return { ...base, status: "analyzed", reason: null, message: null };
+    case "saved-without-embedding":
+      return {
+        ...base,
+        status: "analyzed-without-embedding",
+        reason: "embedding-failed",
+        // `saved-without-embedding` is only reachable when the embedding failed,
+        // so the failure branch always holds the reason.
+        message: embedded.ok ? "embedding missing" : embedded.message,
+      };
     case "duplicate":
       return { ...base, status: "skipped", reason: null, message: null };
     case "insert-failed":
@@ -166,6 +210,87 @@ async function analyzeOne(
         message: saved.message,
       };
   }
+}
+
+/** What one backfill pass did. Counts feed straight into the run summary. */
+interface BackfillResult {
+  backfilled: number;
+  failed: number;
+  batches: number;
+}
+
+/**
+ * AGENTS.md §20's embedding backfill — phase 2 of a run.
+ *
+ * Walks `article_analyses` rows with a null embedding, embeds each from the same
+ * `title + raw_text` formula phase 1 uses (that shared formula is what keeps the
+ * two populations of vectors comparable), and writes it. `saveEmbedding` also
+ * releases any article that was withheld for want of a vector.
+ *
+ * Batched like phase 1, with the same stalled-batch guard: a batch where nothing
+ * was written means the next query returns the same rows, so the loop would spin
+ * forever. Stop and let the summary show why.
+ */
+async function backfillEmbeddings(
+  batchSize: number,
+  failureReasons: Partial<Record<AnalysisFailureReason, number>>,
+): Promise<BackfillResult> {
+  const result: BackfillResult = { backfilled: 0, failed: 0, batches: 0 };
+
+  for (;;) {
+    const batch = await getAnalysesMissingEmbedding({ limit: batchSize });
+
+    if (batch.length === 0) {
+      break;
+    }
+
+    result.batches += 1;
+    let batchSaved = 0;
+
+    for (const row of batch) {
+      const embedded = await embedArticle({
+        title: row.title,
+        rawText: row.rawText,
+      });
+
+      if (!embedded.ok) {
+        result.failed += 1;
+        tally(failureReasons, "embedding-failed");
+        console.warn(
+          `[analyze] embedding-failed — ${short(row.title)}: ${embedded.message}`,
+        );
+        continue;
+      }
+
+      const saved = await saveEmbedding(row.articleId, embedded.embedding);
+
+      if (saved.status !== "saved") {
+        result.failed += 1;
+        tally(failureReasons, "embedding-update-failed");
+        console.warn(
+          `[analyze] embedding-write-failed — ${short(row.title)} (${saved.status}): ${saved.message}`,
+        );
+        continue;
+      }
+
+      result.backfilled += 1;
+      batchSaved += 1;
+      console.info(`[analyze] article-embedded — ${short(row.title)}`);
+    }
+
+    console.info(
+      `[analyze] backfill-batch-complete — batch ${result.batches}: ${batchSaved} embedded, ${batch.length - batchSaved} failed`,
+    );
+
+    if (batchSaved === 0) {
+      console.warn(
+        "[analyze] backfill-stalled — no embedding in this batch was saved; stopping early",
+      );
+      break;
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -186,7 +311,7 @@ export async function runAnalysis(
   const pending = await countPendingArticles();
 
   console.info(
-    `[analyze] analysis-started — ${pending} article(s) pending, batch size ${batchSize}, model ${ANALYSIS_MODEL}` +
+    `[analyze] analysis-started — ${pending} article(s) pending, batch size ${batchSize}, model ${ANALYSIS_MODEL}, embedding model ${EMBEDDING_MODEL}` +
       (limit !== undefined ? `, limit ${limit}` : "") +
       (articleIds !== undefined ? `, ${articleIds.length} id(s) selected` : ""),
   );
@@ -197,6 +322,7 @@ export async function runAnalysis(
   let skipped = 0;
   let failed = 0;
   let batches = 0;
+  let embedded = 0;
 
   while (limit === undefined || articles.length < limit) {
     const remaining =
@@ -215,6 +341,7 @@ export async function runAnalysis(
     let batchAnalyzed = 0;
     let batchSkipped = 0;
     let batchFailed = 0;
+    let batchEmbedded = 0;
 
     // Sequential inside a batch: it keeps the terminal readable, keeps a
     // backfill clear of provider rate limits, and makes each per-article line
@@ -227,7 +354,19 @@ export async function runAnalysis(
         case "analyzed":
           analyzed += 1;
           batchAnalyzed += 1;
+          embedded += 1;
+          batchEmbedded += 1;
           console.info(`[analyze] article-analyzed — ${short(article.title)}`);
+          break;
+        case "analyzed-without-embedding":
+          // Counted as analyzed: the analysis is stored and correct. It is the
+          // article's release to the site that is deferred, not its analysis.
+          analyzed += 1;
+          batchAnalyzed += 1;
+          tally(failureReasons, "embedding-failed");
+          console.warn(
+            `[analyze] embedding-pending — ${short(article.title)}: analysis saved, embedding failed (${result.message}); the backfill pass will retry it`,
+          );
           break;
         case "skipped":
           skipped += 1;
@@ -247,9 +386,9 @@ export async function runAnalysis(
       }
     }
 
-    // §19 rule 7: analyzed / skipped / failed per batch.
+    // §19 rule 7: analyzed / skipped / failed per batch, plus the §20 count.
     console.info(
-      `[analyze] batch-complete — batch ${batches}: ${batchAnalyzed} analyzed, ${batchSkipped} skipped, ${batchFailed} failed`,
+      `[analyze] batch-complete — batch ${batches}: ${batchAnalyzed} analyzed (${batchEmbedded} embedded), ${batchSkipped} skipped, ${batchFailed} failed`,
     );
 
     // A batch where nothing moved means the next query returns the same rows —
@@ -262,15 +401,38 @@ export async function runAnalysis(
     }
   }
 
+  // Phase 2 — the §20 embedding backfill.
+  //
+  // Skipped for a targeted run: `articleIds` means "analyze exactly these", and
+  // quietly embedding the rest of the table would make a scoped call do unscoped
+  // work. A full run repairs everything, which is what §20 needs.
+  let backfill: BackfillResult = { backfilled: 0, failed: 0, batches: 0 };
+
+  if (articleIds === undefined) {
+    console.info("[analyze] backfill-started — embedding analyses with no vector");
+    backfill = await backfillEmbeddings(batchSize, failureReasons);
+    console.info(
+      `[analyze] backfill-complete — ${backfill.backfilled} embedded, ${backfill.failed} failed across ${backfill.batches} batch(es)`,
+    );
+  }
+
+  // Read after both phases, so this is what is actually left, not an estimate.
+  const embeddingsPending = await countAnalysesMissingEmbedding();
+
   const summary: AnalysisSummary = {
     // A run where there was work and every article failed is a failed run; a
-    // partial failure is not. Same rule the scrape summary uses.
+    // partial failure is not. Same rule the scrape summary uses. Backfill
+    // failures do not flip the status: they leave correct analyses in place and
+    // the next run retries them.
     status: articles.length > 0 && failed === articles.length ? "failed" : "completed",
     pending,
     analyzed,
     skipped,
     failed,
     batches,
+    embedded,
+    backfilled: backfill.backfilled,
+    embeddingsPending,
     durationMs: Date.now() - startedAt,
     failureReasons,
     articles,
@@ -284,7 +446,7 @@ export async function runAnalysis(
     level: summary.status === "failed" ? "error" : "info",
     stage: "analyze",
     event: "analyze.summary",
-    message: `${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed across ${summary.batches} batch(es) in ${summary.durationMs}ms`,
+    message: `${summary.analyzed} analyzed, ${summary.skipped} skipped, ${summary.failed} failed across ${summary.batches} batch(es); ${summary.backfilled} embedding(s) backfilled, ${summary.embeddingsPending} still pending — ${summary.durationMs}ms`,
     context: JSON.parse(JSON.stringify(summary)),
   });
 

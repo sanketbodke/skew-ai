@@ -14,6 +14,7 @@ import { RelatedStories } from "@/components/news/related-stories";
 import { splitIntoBlocks } from "@/lib/format";
 import {
   getArticleDetailById,
+  getArticleEmbedding,
   getRelatedArticles,
 } from "@/lib/supabase/queries/articles";
 
@@ -53,13 +54,24 @@ const NewsDetailsPage = async ({ params }: NewsDetailsPageProps) => {
     return redirectToSignIn({ returnBackUrl: `/news/${id}` });
   }
 
-  const article = await getArticleDetailById(id);
+  // Fetched together: the embedding is keyed by the same id, so waiting for the
+  // article first would cost a round trip for nothing. It is read separately
+  // rather than joined onto `ArticleDetail` so 1536 floats never ride along into
+  // the RSC payload of a page that does not render them.
+  const [article, embedding] = await Promise.all([
+    getArticleDetailById(id),
+    getArticleEmbedding(id),
+  ]);
 
   if (!article) {
     notFound();
   }
 
-  const relatedArticles = await getRelatedArticles(article.id);
+  // AGENTS.md §20: no embedding, no section. `RelatedStories` renders null for an
+  // empty array, so this skips the query rather than the markup.
+  const relatedArticles = embedding
+    ? await getRelatedArticles(article.id, embedding)
+    : [];
 
   return (
     <div className="container-page py-8">

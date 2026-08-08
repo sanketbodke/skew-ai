@@ -124,6 +124,13 @@ export interface Database {
           disclaimer: string;
           model: string;
           created_at: string;
+          /**
+           * `vector(1536)` (AGENTS.md §20). Typed `string` because PostgREST
+           * returns a vector in its text form — `"[0.1,0.2,…]"` — not as a JSON
+           * array. Writes accept either, hence the wider Insert/Update types.
+           * `lib/supabase/queries/articles.ts` owns the parsing.
+           */
+          embedding: string | null;
         };
         Insert: {
           id?: string;
@@ -142,6 +149,8 @@ export interface Database {
           disclaimer: string;
           model: string;
           created_at?: string;
+          /** A plain `number[]` is accepted on the way in; see the Row comment. */
+          embedding?: number[] | string | null;
         };
         Update: {
           id?: string;
@@ -160,6 +169,8 @@ export interface Database {
           disclaimer?: string;
           model?: string;
           created_at?: string;
+          /** A plain `number[]` is accepted on the way in; see the Row comment. */
+          embedding?: number[] | string | null;
         };
         Relationships: [];
       };
@@ -263,7 +274,43 @@ export interface Database {
       };
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      /**
+       * AGENTS.md §20's related-articles read, defined in `supabase/schema.sql`.
+       *
+       * A function rather than a select because PostgREST cannot express
+       * `order by embedding <=> $1`. It returns flat columns — a set-returning
+       * function has no way to produce PostgREST's nested embed shape — which is
+       * why `lib/supabase/mappers.ts` maps this result separately from
+       * `HomeArticleRow`.
+       */
+      match_related_articles: {
+        Args: {
+          p_article_id: string;
+          /** Sent as a JSON array; Postgres casts it to `vector(1536)`. */
+          p_embedding: number[] | string;
+          p_limit?: number;
+        };
+        Returns: {
+          id: string;
+          title: string;
+          url: string;
+          image_url: string;
+          published_at: string;
+          source_id: string;
+          source_name: string;
+          sentiment_score: number;
+          sentiment_label: SentimentLabel;
+          bias_label: BiasLabel;
+          left_percentage: number;
+          center_percentage: number;
+          right_percentage: number;
+          confidence: number;
+          /** Cosine similarity, `1 - distance`. Higher is closer. */
+          similarity: number;
+        }[];
+      };
+    };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };

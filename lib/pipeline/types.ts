@@ -126,16 +126,29 @@ export type AnalysisFailureReason =
   /** The analysis row could not be written. */
   | "insert-failed"
   /** The analysis was saved but `analyzed_at` could not be set. */
-  | "update-failed";
+  | "update-failed"
+  /**
+   * The §20 embedding call failed. Not fatal to the article: the analysis is
+   * still saved, `analyzed_at` stays null, and the backfill pass retries it.
+   */
+  | "embedding-failed"
+  /** The embedding was generated but could not be written. */
+  | "embedding-update-failed";
 
-/** One article's outcome. `skipped` means another run analyzed it first. */
+/**
+ * One article's outcome.
+ *
+ * `skipped` means another run analyzed it first. `analyzed-without-embedding` is
+ * the §20 half-success: the analysis is stored and correct, but the article stays
+ * off the site until the backfill pass supplies its vector.
+ */
 export interface ArticleAnalysisResult {
   articleId: string;
   title: string;
-  status: "analyzed" | "skipped" | "failed";
-  /** Null unless `status` is `failed`. */
+  status: "analyzed" | "analyzed-without-embedding" | "skipped" | "failed";
+  /** Null unless `status` is `failed` or `analyzed-without-embedding`. */
   reason: AnalysisFailureReason | null;
-  /** Null unless `status` is `failed`; never contains a credential (§21). */
+  /** Null on a clean success; never contains a credential (§21). */
   message: string | null;
 }
 
@@ -151,6 +164,15 @@ export interface AnalysisSummary {
   skipped: number;
   failed: number;
   batches: number;
+  /**
+   * Articles that came out of phase 1 with an embedding (AGENTS.md §20). Lower
+   * than `analyzed` means some articles are waiting on the backfill pass.
+   */
+  embedded: number;
+  /** Pre-existing analyses that gained an embedding in phase 2. */
+  backfilled: number;
+  /** Analyses still without a vector when the run ended. */
+  embeddingsPending: number;
   durationMs: number;
   /** Only non-zero reasons appear, so an empty object means a clean run. */
   failureReasons: Partial<Record<AnalysisFailureReason, number>>;
