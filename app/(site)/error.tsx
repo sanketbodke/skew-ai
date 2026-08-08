@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { RotateCcw } from "lucide-react";
+import posthog from "posthog-js";
 
 /**
  * Error boundary for the site routes.
@@ -23,6 +24,8 @@ export default function SiteError({
   reset: () => void;
 }) {
   useEffect(() => {
+    posthog.captureException(error);
+
     // The message is for whoever is debugging, not for the reader. Query
     // failures name internal functions ("getHomeArticles failed: …"), which is
     // useful in a terminal and noise-or-worse on a page (AGENTS.md §21).

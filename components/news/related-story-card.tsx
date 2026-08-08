@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import posthog from "posthog-js";
 
 import { ArticleImage } from "@/components/news/article-image";
 import { formatPublishedDate } from "@/lib/format";
@@ -28,6 +31,13 @@ export function RelatedStoryCard({ article }: RelatedStoryCardProps) {
           <Link
             href={`/news/${article.id}`}
             className="line-clamp-2 transition-colors hover:text-accent"
+            onClick={() =>
+              posthog.capture("related_article_opened", {
+                article_id: article.id,
+                source_name: article.source.name,
+                entry_point: "related_stories",
+              })
+            }
           >
             {article.title}
           </Link>

@@ -1,5 +1,8 @@
+"use client";
+
 import Link from "next/link";
 import { Info } from "lucide-react";
+import posthog from "posthog-js";
 
 import { ArticleImage } from "@/components/news/article-image";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
@@ -69,6 +72,13 @@ export function NewsCard({ article, priority = false, className }: NewsCardProps
           <Link
             href={`/news/${article.id}`}
             className="transition-colors hover:text-accent"
+            onClick={() =>
+              posthog.capture("article_opened", {
+                article_id: article.id,
+                source_name: source.name,
+                entry_point: "home_feed",
+              })
+            }
           >
             {article.title}
           </Link>
