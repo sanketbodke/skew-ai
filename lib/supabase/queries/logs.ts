@@ -54,12 +54,13 @@ export async function getRecentLogs(
   options: { limit?: number; stage?: LogStage } = {},
 ): Promise<Log[]> {
   const { limit = RECENT_LOGS_LIMIT, stage } = options;
+  const queryLimit = Math.min(limit, LOGS_LIMIT_MAX);
 
   let query = createServiceClient()
     .from("logs")
     .select("*")
     .order("created_at", { ascending: false })
-    .limit(limit);
+    .limit(queryLimit);
 
   if (stage) {
     query = query.eq("stage", stage);
