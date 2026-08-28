@@ -1,5 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/server";
-import type { Log, LogInsert } from "@/lib/supabase/types";
+import type { Log, LogInsert, LogStage } from "@/lib/supabase/types";
 
 /**
  * Pipeline log reads and writes (AGENTS.md §7).
@@ -13,6 +13,14 @@ import type { Log, LogInsert } from "@/lib/supabase/types";
 
 /** Default page size for `getRecentLogs`. */
 export const RECENT_LOGS_LIMIT = 50;
+
+/**
+ * Ceiling a caller may raise the page size to.
+ *
+ * Every pipeline run appends to `logs`, so the table only grows. An unbounded
+ * limit on a table like that is how a read route turns into a timeout.
+ */
+export const LOGS_LIMIT_MAX = 200;
 
 /**
  * Appends one log entry.
@@ -34,15 +42,30 @@ export async function createLog(entry: LogInsert): Promise<boolean> {
   return true;
 }
 
-/** Most recent entries first. */
+/**
+ * Most recent entries first, optionally narrowed to one pipeline stage.
+ *
+ * `stage` is filtered in SQL rather than in JavaScript afterwards: it is a plain
+ * column on `logs`, not a joined table, so the §21 joined-filter gotcha does not
+ * apply and `.eq` is the right tool. Ordering is already backed by
+ * `logs_created_at_idx`.
+ */
 export async function getRecentLogs(
-  limit: number = RECENT_LOGS_LIMIT,
+  options: { limit?: number; stage?: LogStage } = {},
 ): Promise<Log[]> {
-  const { data, error } = await createServiceClient()
+  const { limit = RECENT_LOGS_LIMIT, stage } = options;
+
+  let query = createServiceClient()
     .from("logs")
     .select("*")
     .order("created_at", { ascending: false })
     .limit(limit);
+
+  if (stage) {
+    query = query.eq("stage", stage);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     throw new Error(`getRecentLogs failed: ${error.message}`);
